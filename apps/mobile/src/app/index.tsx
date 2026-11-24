@@ -1,10 +1,11 @@
-import { createDeck, SUITS } from '@ochno/engine';
-import { Link } from 'expo-router';
+import { createDeck, SUITS, type BotLevel } from '@ochno/engine';
+import { Link, router } from 'expo-router';
+import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Wordmark } from '@/components/Wordmark';
-import { color, radius, space, suitColor } from '@/design/tokens';
+import { color, font, radius, space, suitColor } from '@/design/tokens';
 import { getServerUrl } from '@/net/serverUrl';
 import { useServerHealth, type ServerStatus } from '@/net/useServerHealth';
 
@@ -26,6 +27,7 @@ const STATUS_COLOR: Record<ServerStatus['kind'], string> = {
 
 export default function HomeScreen() {
   const { status, retry } = useServerHealth();
+  const [level, setLevel] = useState<BotLevel>('normal');
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -35,6 +37,31 @@ export default function HomeScreen() {
         <View style={styles.suits}>
           {SUITS.map((suit) => (
             <View key={suit} style={[styles.swatch, { backgroundColor: suitColor[suit] }]} />
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.play}>
+        <Pressable
+          onPress={() => router.push({ pathname: '/game', params: { level } })}
+          style={({ pressed }) => [styles.playButton, pressed && styles.pressed]}
+          accessibilityRole="button"
+        >
+          <Text style={styles.playText}>Play vs bots</Text>
+        </Pressable>
+        <View style={styles.levels} accessibilityRole="radiogroup">
+          {(['easy', 'normal', 'hard'] as const).map((l) => (
+            <Pressable
+              key={l}
+              onPress={() => setLevel(l)}
+              style={[styles.level, level === l && styles.levelActive]}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: level === l }}
+            >
+              <Text style={[styles.levelText, level === l && styles.levelTextActive]}>
+                {l[0]!.toUpperCase() + l.slice(1)}
+              </Text>
+            </Pressable>
           ))}
         </View>
       </View>
@@ -82,6 +109,29 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   hero: { marginTop: space.xl * 2, gap: space.md },
+  play: { gap: space.md },
+  playButton: {
+    height: 64,
+    borderRadius: 20,
+    backgroundColor: color.volt,
+    borderBottomWidth: 4,
+    borderBottomColor: '#C08F0C',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playText: { color: color.ink, fontFamily: font.uiBold, fontSize: 20 },
+  levels: { flexDirection: 'row', gap: space.sm },
+  level: {
+    flex: 1,
+    height: 44,
+    borderRadius: radius.pill,
+    backgroundColor: color.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  levelActive: { backgroundColor: color.cream },
+  levelText: { color: color.textMuted, fontFamily: font.uiBold, fontSize: 14 },
+  levelTextActive: { color: color.ink },
   tagline: { color: color.textMuted, fontSize: 16 },
   suits: { flexDirection: 'row', gap: space.sm },
   swatch: { width: 28, height: 28, borderRadius: radius.sm },
