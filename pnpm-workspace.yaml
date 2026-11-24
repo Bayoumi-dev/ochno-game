@@ -1,0 +1,11 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# React Native tooling expects a flat node_modules; isolated installs break some native libraries.
+nodeLinker: hoisted
+
+# Optional native accelerators; the packages work without their install scripts.
+ignoredBuiltDependencies:
+  - esbuild
+  - msgpackr-extract

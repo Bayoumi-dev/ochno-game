@@ -1,0 +1,99 @@
+import { createDeck, SUITS } from '@ochno/engine';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { Wordmark } from '@/components/Wordmark';
+import { color, radius, space, suitColor } from '@/design/tokens';
+import { getServerUrl } from '@/net/serverUrl';
+import { useServerHealth, type ServerStatus } from '@/net/useServerHealth';
+
+const deckSize = createDeck().length;
+
+const STATUS_TEXT: Record<ServerStatus['kind'], string> = {
+  checking: 'Checking…',
+  online: 'Online',
+  outdated: 'Server is on a different protocol version',
+  offline: 'Offline',
+};
+
+const STATUS_COLOR: Record<ServerStatus['kind'], string> = {
+  checking: color.textMuted,
+  online: color.moss,
+  outdated: color.volt,
+  offline: color.ember,
+};
+
+export default function HomeScreen() {
+  const { status, retry } = useServerHealth();
+
+  return (
+    <SafeAreaView style={styles.screen}>
+      <View style={styles.hero}>
+        <Wordmark />
+        <Text style={styles.tagline}>Every suit is a colour and a shape</Text>
+        <View style={styles.suits}>
+          {SUITS.map((suit) => (
+            <View key={suit} style={[styles.swatch, { backgroundColor: suitColor[suit] }]} />
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.panel}>
+        <Text style={styles.label}>DEVELOPMENT</Text>
+        <Text style={styles.row}>Engine deck: {deckSize} cards</Text>
+        <Text style={styles.row} numberOfLines={1}>
+          Server: {getServerUrl()}
+        </Text>
+        <View style={styles.status}>
+          <View style={[styles.statusDot, { backgroundColor: STATUS_COLOR[status.kind] }]} />
+          <Text style={styles.row}>{STATUS_TEXT[status.kind]}</Text>
+          {status.kind === 'offline' && (
+            <Text style={styles.reason} numberOfLines={1}>
+              {` · ${status.reason}`}
+            </Text>
+          )}
+        </View>
+        <Pressable
+          onPress={retry}
+          style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+          accessibilityRole="button"
+        >
+          <Text style={styles.buttonText}>Check again</Text>
+        </Pressable>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: color.ink,
+    padding: space.lg,
+    justifyContent: 'space-between',
+  },
+  hero: { marginTop: space.xl * 2, gap: space.md },
+  tagline: { color: color.textMuted, fontSize: 16 },
+  suits: { flexDirection: 'row', gap: space.sm },
+  swatch: { width: 28, height: 28, borderRadius: radius.sm },
+  panel: {
+    backgroundColor: color.surface,
+    borderRadius: radius.lg,
+    padding: space.lg,
+    gap: space.sm,
+  },
+  label: { color: color.textMuted, fontSize: 12, fontWeight: '700', letterSpacing: 2 },
+  row: { color: color.text, fontSize: 15 },
+  status: { flexDirection: 'row', alignItems: 'center' },
+  statusDot: { width: 10, height: 10, borderRadius: 5, marginRight: space.sm },
+  reason: { color: color.textMuted, fontSize: 13, flexShrink: 1 },
+  button: {
+    marginTop: space.sm,
+    backgroundColor: color.cream,
+    borderRadius: radius.md,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  pressed: { opacity: 0.8 },
+  buttonText: { color: color.ink, fontSize: 16, fontWeight: '700' },
+});

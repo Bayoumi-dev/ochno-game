@@ -1,0 +1,13 @@
+node_modules/
+.turbo/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env*.local
+.DS_Store
+*.log
+
+# Supabase local
+supabase/.branches/
+supabase/.temp/
