@@ -1,4 +1,5 @@
 import { createDeck, SUITS } from '@ochno/engine';
+import { Link } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -60,6 +61,14 @@ export default function HomeScreen() {
         >
           <Text style={styles.buttonText}>Check again</Text>
         </Pressable>
+        <Link href="/dev/cards" asChild>
+          <Pressable
+            style={({ pressed }) => [styles.button, styles.secondary, pressed && styles.pressed]}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.buttonText, styles.secondaryText]}>Card gallery</Text>
+          </Pressable>
+        </Link>
       </View>
     </SafeAreaView>
   );
@@ -96,4 +105,6 @@ const styles = StyleSheet.create({
   },
   pressed: { opacity: 0.8 },
   buttonText: { color: color.ink, fontSize: 16, fontWeight: '700' },
+  secondary: { backgroundColor: color.surfaceRaised, marginTop: 0 },
+  secondaryText: { color: color.text },
 });

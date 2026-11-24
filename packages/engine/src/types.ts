@@ -20,3 +20,7 @@ export type WildCard = { id: string; kind: WildKind };
 
 export type Card = NumberCard | ActionCard | WildCard;
 export type CardKind = Card['kind'];
+
+export function isWild(card: Card): card is WildCard {
+  return card.kind === 'wild' || card.kind === 'wildDrawFour';
+}
