@@ -1,6 +1,6 @@
 {
   "name": "@ochno/engine",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Pure, deterministic Ochno game rules shared by the app and the server.",
   "type": "module",
@@ -12,6 +12,11 @@
   "scripts": {
     "lint": "eslint src",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "sim": "tsx scripts/simulate.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "fast-check": "^4.11.0"
   }
 }

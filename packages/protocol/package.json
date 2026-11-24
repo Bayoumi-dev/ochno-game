@@ -1,6 +1,6 @@
 {
   "name": "@ochno/protocol",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Messages exchanged between the Ochno app and game server, with runtime validation.",
   "type": "module",
@@ -15,6 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ochno/engine": "workspace:*",
     "zod": "^4.6.7"
   }
 }
