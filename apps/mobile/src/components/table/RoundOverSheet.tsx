@@ -7,7 +7,8 @@ type Props = {
   view: PlayerView;
   lastPoints: number;
   onNextRound: () => void;
-  onPlayAgain: () => void;
+  /** Offline only; online tables go home after the match. */
+  onPlayAgain?: () => void;
   onLeave: () => void;
 };
 
@@ -64,13 +65,15 @@ export function RoundOverSheet({ view, lastPoints, onNextRound, onPlayAgain, onL
 
           {matchOver ? (
             <>
-              <Pressable
-                onPress={onPlayAgain}
-                style={[styles.button, styles.primary]}
-                accessibilityRole="button"
-              >
-                <Text style={styles.primaryText}>Play again</Text>
-              </Pressable>
+              {onPlayAgain && (
+                <Pressable
+                  onPress={onPlayAgain}
+                  style={[styles.button, styles.primary]}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.primaryText}>Play again</Text>
+                </Pressable>
+              )}
               <Pressable onPress={onLeave} style={styles.button} accessibilityRole="button">
                 <Text style={styles.secondaryText}>Home</Text>
               </Pressable>

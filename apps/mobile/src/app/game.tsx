@@ -11,12 +11,12 @@ import { RoundOverSheet } from '@/components/table/RoundOverSheet';
 import { SuitPicker } from '@/components/table/SuitPicker';
 import { TableCenter } from '@/components/table/TableCenter';
 import { TopBar } from '@/components/table/TopBar';
-import { color, font, space } from '@/design/tokens';
+import { color, font, radius, seatColor, space } from '@/design/tokens';
 import { OfflineGame } from '@/game/offlineGame';
+import { useOnline } from '@/game/online';
 import { useGame } from '@/game/store';
 import { matchHint, opponentsInOrder, turnPrompt } from '@/game/text';
 
-const AVATAR_COLORS = [color.ember, color.volt, color.moss];
 const BOT_NAMES = ['Maya', 'Omar', 'Lin'];
 
 function newOfflineGame(level: BotLevel) {
@@ -25,25 +25,60 @@ function newOfflineGame(level: BotLevel) {
   });
 }
 
-/** The table: you against three bots (offline). Online play reuses this screen in M4. */
+/**
+ * The table. Offline: you against three bots on this phone.
+ * Online (`mode=online`): the table you joined in the lobby, played through the server.
+ */
 export default function GameScreen() {
-  const { level = 'normal' } = useLocalSearchParams<{ level?: BotLevel }>();
+  const { level = 'normal', mode = 'offline' } = useLocalSearchParams<{
+    level?: BotLevel;
+    mode?: 'offline' | 'online';
+  }>();
+  const online = mode === 'online';
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const g = useGame();
+  const connectionLost = useOnline((s) => online && Boolean(s.snapshot?.closed));
+  const reconnecting = useOnline((s) => online && Boolean(s.snapshot?.reconnecting));
 
   useEffect(() => {
+    if (online) {
+      const session = useOnline.getState().session;
+      if (!session) {
+        router.replace('/');
+        return;
+      }
+      useGame.getState().connect(session.gameClient());
+      return () => {
+        useGame.getState().leave();
+        useOnline.getState().leave();
+      };
+    }
     useGame.getState().connect(newOfflineGame(level));
     return () => useGame.getState().leave();
-  }, [level]);
+  }, [level, online]);
+
+  const goHome = useCallback(() => router.replace('/'), []);
 
   const confirmLeave = useCallback(() => {
-    Alert.alert('Leave game?', 'This game will end.', [
-      { text: 'Keep playing', style: 'cancel' },
-      { text: 'Leave', style: 'destructive', onPress: () => router.back() },
-    ]);
+    Alert.alert(
+      online ? 'Leave table?' : 'Leave game?',
+      online ? 'A bot will take your seat so the others can finish.' : 'This game will end.',
+      [
+        { text: 'Keep playing', style: 'cancel' },
+        { text: 'Leave', style: 'destructive', onPress: goHome },
+      ],
+    );
     return true;
-  }, []);
+  }, [online, goHome]);
+
+  useEffect(() => {
+    if (connectionLost) {
+      Alert.alert('Connection lost', 'You were disconnected from the table.', [
+        { text: 'Back home', onPress: goHome },
+      ]);
+    }
+  }, [connectionLost, goHome]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', confirmLeave);
@@ -69,14 +104,19 @@ export default function GameScreen() {
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
       <TopBar round={view.round} points={me?.score ?? 0} onMenu={confirmLeave} />
+      {reconnecting && (
+        <View style={styles.banner} accessibilityLiveRegion="polite">
+          <Text style={styles.bannerText}>Connection lost · reconnecting…</Text>
+        </View>
+      )}
 
       <View style={styles.chips}>
-        {opponents.map((p, i) => (
+        {opponents.map((p) => (
           <OpponentChip
             key={p.id}
             player={p}
             isTurn={view.status === 'playing' && view.turnPlayerId === p.id}
-            avatarColor={AVATAR_COLORS[i % AVATAR_COLORS.length]!}
+            avatarColor={seatColor(view.players.findIndex((x) => x.id === p.id))}
           />
         ))}
       </View>
@@ -151,8 +191,8 @@ export default function GameScreen() {
         view={view}
         lastPoints={g.lastRoundPoints}
         onNextRound={g.nextRound}
-        onPlayAgain={() => g.connect(newOfflineGame(level))}
-        onLeave={() => router.back()}
+        onPlayAgain={online ? undefined : () => g.connect(newOfflineGame(level))}
+        onLeave={goHome}
       />
     </SafeAreaView>
   );
@@ -176,4 +216,13 @@ const styles = StyleSheet.create({
     minHeight: 34,
   },
   error: { color: color.ember },
+  banner: {
+    marginHorizontal: space.md,
+    marginBottom: space.xs,
+    paddingVertical: space.sm,
+    borderRadius: radius.pill,
+    backgroundColor: color.ember,
+    alignItems: 'center',
+  },
+  bannerText: { color: color.white, fontFamily: font.uiBold, fontSize: 14 },
 });

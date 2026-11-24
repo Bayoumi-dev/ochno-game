@@ -1,6 +1,7 @@
 import {
   SUITS,
   type Action,
+  type BotLevel,
   type GameErrorCode,
   type GameEvent,
   type PlayerView,
@@ -11,7 +12,7 @@ import { z } from 'zod';
  * Bump when a message shape changes incompatibly.
  * The server refuses clients on a different version and the app asks the player to update.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** Name of the Colyseus room that hosts an Ochno match. */
 export const ROOM_NAME = 'ochno';
@@ -35,12 +36,72 @@ export type HealthResponse = z.infer<typeof HealthResponse>;
 // Joining
 // ---------------------------------------------------------------------------
 
-/** Options a client sends when joining a room. */
+/** Options a client sends when creating or joining a room. Identity comes from the auth token. */
 export const JoinOptions = z.object({
   protocolVersion: z.number().int(),
   displayName: z.string().trim().min(1).max(20),
 });
 export type JoinOptions = z.infer<typeof JoinOptions>;
+
+/** Room codes avoid look-alike characters (no 0/O, 1/I/L). */
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const ROOM_CODE_LENGTH = 6;
+
+/** Uppercases and strips spaces/dashes so "ab3-k9x" works as "AB3K9X". */
+export function normalizeRoomCode(input: string): string {
+  return input.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+export function isRoomCode(code: string): boolean {
+  return (
+    code.length === ROOM_CODE_LENGTH && [...code].every((ch) => ROOM_CODE_ALPHABET.includes(ch))
+  );
+}
+
+/**
+ * Development-only identity used when Supabase isn't configured: "dev:<random id>".
+ * The server refuses these in production.
+ */
+export const DEV_TOKEN_PREFIX = 'dev:';
+export const DevToken = z.string().regex(/^dev:[A-Za-z0-9_-]{8,64}$/);
+
+// ---------------------------------------------------------------------------
+// Lobby
+// ---------------------------------------------------------------------------
+
+export const BOT_LEVELS = ['easy', 'normal', 'hard'] as const satisfies readonly BotLevel[];
+
+/** Lobby messages a client may send. Only the host may `start`. */
+export const LobbyMessages = {
+  start: z.object({
+    fillWithBots: z.boolean(),
+    botLevel: z.enum(BOT_LEVELS),
+    rules: z.object({ stackDraws: z.boolean(), drawUntilPlayable: z.boolean() }),
+  }),
+  /** Deal the next round once the scores are shown. Any seated player may send it. */
+  nextRound: z.object({}),
+} as const;
+export type StartMessage = z.infer<typeof LobbyMessages.start>;
+
+export type SeatInfo = {
+  /** Player id (the account id), stable across reconnects. */
+  id: string;
+  name: string;
+  isHost: boolean;
+  isBot: boolean;
+  connected: boolean;
+};
+
+export type LobbyState = {
+  code: string;
+  status: 'lobby' | 'playing';
+  hostId: string;
+  maxPlayers: number;
+  seats: SeatInfo[];
+};
+
+/** Sent to a client right after it joins. */
+export type WelcomeMessage = { playerId: string; code: string };
 
 // ---------------------------------------------------------------------------
 // Client → server (game moves)
@@ -122,6 +183,10 @@ export function parseClientMessage(
 // ---------------------------------------------------------------------------
 
 export const ServerMessageType = {
+  /** WelcomeMessage: who you are in this room. */
+  welcome: 'welcome',
+  /** LobbyState: seats, host and status; sent whenever they change. */
+  lobby: 'lobby',
   /** A fresh PlayerView plus the events (redacted for this player) that led to it. */
   state: 'state',
   /** A move was rejected. */
@@ -131,7 +196,14 @@ export const ServerMessageType = {
 export type StateMessage = { view: PlayerView; events: GameEvent[] };
 
 export type ErrorCode =
-  GameErrorCode | 'unknownMessage' | 'invalidMessage' | 'staleState' | 'gameNotStarted';
+  | GameErrorCode
+  | 'unknownMessage'
+  | 'invalidMessage'
+  | 'staleState'
+  | 'gameNotStarted'
+  | 'notHost'
+  | 'notEnoughPlayers'
+  | 'alreadyStarted';
 
 export type ErrorMessage = { code: ErrorCode; message: string };
 
@@ -152,6 +224,9 @@ const ERROR_TEXT: Record<ErrorCode, string> = {
   invalidMessage: 'Invalid message.',
   staleState: 'The table changed. Try again.',
   gameNotStarted: "The game hasn't started yet.",
+  notHost: 'Only the host can do that.',
+  notEnoughPlayers: 'You need at least two players, or turn on bots.',
+  alreadyStarted: 'The game has already started.',
 };
 
 export function errorMessage(code: ErrorCode): ErrorMessage {

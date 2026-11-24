@@ -88,6 +88,18 @@ export const font = {
   uiBold: 'SpaceGrotesk_700Bold',
 } as const;
 
+/** Avatar colour for each seat, so a player looks the same on every phone at the table. */
+export const SEAT_COLORS = [
+  suitColor.ember,
+  suitColor.volt,
+  suitColor.moss,
+  suitColor.tide,
+] as const;
+
+export function seatColor(seat: number): string {
+  return SEAT_COLORS[((seat % SEAT_COLORS.length) + SEAT_COLORS.length) % SEAT_COLORS.length]!;
+}
+
 export const space = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32 } as const;
 export const radius = { sm: 10, md: 16, lg: 24, pill: 999 } as const;
 

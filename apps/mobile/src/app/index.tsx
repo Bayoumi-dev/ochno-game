@@ -43,11 +43,18 @@ export default function HomeScreen() {
 
       <View style={styles.play}>
         <Pressable
-          onPress={() => router.push({ pathname: '/game', params: { level } })}
+          onPress={() => router.push('/play')}
           style={({ pressed }) => [styles.playButton, pressed && styles.pressed]}
           accessibilityRole="button"
         >
-          <Text style={styles.playText}>Play vs bots</Text>
+          <Text style={styles.playText}>Play online</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => router.push({ pathname: '/game', params: { level } })}
+          style={({ pressed }) => [styles.botsButton, pressed && styles.pressed]}
+          accessibilityRole="button"
+        >
+          <Text style={styles.botsText}>Play vs bots</Text>
         </Pressable>
         <View style={styles.levels} accessibilityRole="radiogroup">
           {(['easy', 'normal', 'hard'] as const).map((l) => (
@@ -120,6 +127,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   playText: { color: color.ink, fontFamily: font.uiBold, fontSize: 20 },
+  botsButton: {
+    height: 58,
+    borderRadius: 20,
+    backgroundColor: color.cream,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  botsText: { color: color.ink, fontFamily: font.uiBold, fontSize: 18 },
   levels: { flexDirection: 'row', gap: space.sm },
   level: {
     flex: 1,

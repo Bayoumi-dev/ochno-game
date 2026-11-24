@@ -38,6 +38,29 @@ pnpm --filter @ochno/mobile android
 
 The home screen shows whether the app can reach the server. On a physical phone, install Expo Go, scan the QR code from `pnpm dev:mobile`, keep the phone and PC on the same Wi-Fi, and allow Node.js through Windows Firewall on private networks.
 
+### Playing online in development
+
+1. Start the game server: `pnpm dev:server` (port 2567).
+2. On each device, open the app, tap **Play online**, enter a name. One device taps **Create table** and shares the 6-character code; the other enters it and taps **Join table**. The host taps **Start game** (empty seats can be filled with bots).
+
+Without Supabase configured, each device gets a random development identity (`dev:<id>`), which the server accepts only outside production. See `apps/mobile/.env.example`, `apps/server/.env.example` and `supabase/README.md` to switch to real anonymous accounts.
+
+**Android emulators:** connections from an emulator to the PC's network address get reset after a few seconds on this machine, so route the emulator through adb instead:
+
+```powershell
+adb reverse tcp:2567 tcp:2567
+```
+
+```powershell
+adb reverse tcp:8081 tcp:8081
+```
+
+```powershell
+$env:EXPO_PUBLIC_SERVER_URL = "http://localhost:2567"; pnpm --filter @ochno/mobile start -- --localhost
+```
+
+Then open the app in Expo Go with `exp://localhost:8081`. Physical phones on the same Wi-Fi don't need this.
+
 ### Native (development) builds on Windows
 
 `npx expo run:android` currently fails on this machine: the React Native C++ build creates paths longer than Windows' 260-character limit, and the Android SDK's CMake 3.22 ships Ninja 1.10, which can't use long paths. Expo Go covers everything up to M3. Before we need a development build, pick one fix:

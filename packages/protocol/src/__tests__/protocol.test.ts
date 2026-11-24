@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { errorMessage, JoinOptions, parseClientMessage, PROTOCOL_VERSION } from '../index';
+import {
+  errorMessage,
+  isRoomCode,
+  JoinOptions,
+  LobbyMessages,
+  normalizeRoomCode,
+  parseClientMessage,
+  PROTOCOL_VERSION,
+} from '../index';
 
 describe('JoinOptions', () => {
   it('accepts a valid join', () => {
@@ -74,5 +82,30 @@ describe('errorMessage', () => {
       code: 'notYourTurn',
       message: "It's not your turn.",
     });
+  });
+});
+
+describe('room codes', () => {
+  it('normalises what people type', () => {
+    expect(normalizeRoomCode(' ab3-k9x ')).toBe('AB3K9X');
+  });
+
+  it('accepts only six unambiguous characters', () => {
+    expect(isRoomCode('AB3K9X')).toBe(true);
+    expect(isRoomCode('AB3K9')).toBe(false);
+    expect(isRoomCode('AB3K0X')).toBe(false); // 0 is excluded
+    expect(isRoomCode('ABIK9X')).toBe(false); // I is excluded
+  });
+});
+
+describe('LobbyMessages', () => {
+  it('validates the host start message', () => {
+    const ok = LobbyMessages.start.safeParse({
+      fillWithBots: true,
+      botLevel: 'hard',
+      rules: { stackDraws: false, drawUntilPlayable: true },
+    });
+    expect(ok.success).toBe(true);
+    expect(LobbyMessages.start.safeParse({ fillWithBots: true }).success).toBe(false);
   });
 });
