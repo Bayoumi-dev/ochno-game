@@ -2,11 +2,21 @@ import { isWild, type Card, type GameEvent, type PlayerView, type Suit } from '@
 import { AccessibilityInfo } from 'react-native';
 import { create } from 'zustand';
 
+import type { TurnClock } from '@ochno/protocol';
+
 import type { GameClient, Move } from './client';
 import { describeEvent } from './text';
 
 /** How many recently played cards to keep for the messy discard-pile look. */
 const DISCARD_HISTORY = 4;
+
+/** The turn clock on this phone's time: it runs out at `deadline` (Date.now() ms). */
+export type LocalClock = { playerId: string; deadline: number; totalMs: number };
+
+function toLocal(clock: TurnClock | null | undefined): LocalClock | null {
+  if (!clock) return null;
+  return { playerId: clock.playerId, deadline: Date.now() + clock.msLeft, totalMs: clock.totalMs };
+}
 
 type GameStore = {
   client: GameClient | null;
@@ -21,6 +31,8 @@ type GameStore = {
   pendingWildId: string | null;
   /** Points scored in the last finished round. */
   lastRoundPoints: number;
+  /** Online only: whose turn clock is running and when it runs out. */
+  clock: LocalClock | null;
 
   connect: (client: GameClient) => void;
   leave: () => void;
@@ -37,7 +49,7 @@ type GameStore = {
 export const useGame = create<GameStore>((set, get) => {
   const send = (move: Move) => get().client?.send(move);
 
-  const onUpdate = (view: PlayerView, events: GameEvent[]) => {
+  const onUpdate = (view: PlayerView, events: GameEvent[], clock: LocalClock | null) => {
     let history = get().discardHistory;
     let lastRoundPoints = get().lastRoundPoints;
     const said: string[] = [];
@@ -60,6 +72,7 @@ export const useGame = create<GameStore>((set, get) => {
       discardHistory: history,
       announcement,
       lastRoundPoints,
+      clock,
       error: null,
       selectedCardId: selected && view.playableCardIds.includes(selected) ? selected : null,
       pendingWildId: view.turnPlayerId === view.you ? get().pendingWildId : null,
@@ -75,6 +88,7 @@ export const useGame = create<GameStore>((set, get) => {
     selectedCardId: null,
     pendingWildId: null,
     lastRoundPoints: 0,
+    clock: null,
 
     connect: (client) => {
       get().client?.dispose();
@@ -87,16 +101,17 @@ export const useGame = create<GameStore>((set, get) => {
         selectedCardId: null,
         pendingWildId: null,
         lastRoundPoints: 0,
+        clock: null,
       });
       client.start({
-        onUpdate: ({ view, events }) => onUpdate(view, events),
+        onUpdate: ({ view, events, clock }) => onUpdate(view, events, toLocal(clock)),
         onError: (e) => set({ error: e.message }),
       });
     },
 
     leave: () => {
       get().client?.dispose();
-      set({ client: null, view: null, selectedCardId: null, pendingWildId: null });
+      set({ client: null, view: null, selectedCardId: null, pendingWildId: null, clock: null });
     },
 
     select: (cardId) => {

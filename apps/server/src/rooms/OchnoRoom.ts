@@ -3,7 +3,9 @@ import {
   chooseBotAction,
   createMatch,
   createRandom,
+  currentPlayerId,
   eventsFor,
+  timeoutAction,
   viewFor,
   type Action,
   type BotLevel,
@@ -16,14 +18,21 @@ import {
   LobbyMessages,
   MAX_PLAYERS,
   PROTOCOL_VERSION,
+  QUICK_FILL_SECONDS,
+  QUICK_ROOM_NAME,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   ServerMessageType,
+  TIMEOUTS_BEFORE_TAKEOVER,
+  TURN_SECONDS,
   parseClientMessage,
+  type AwayReason,
   type ErrorCode,
   type LobbyState,
   type StartMessage,
   type StateMessage,
+  type TableMode,
+  type TurnClock,
   type WelcomeMessage,
 } from '@ochno/protocol';
 import {
@@ -38,13 +47,20 @@ import {
 
 import { authConfigFromEnv, createVerifier, type Verifier } from '../auth';
 
-/** Seconds a dropped player's seat is held before a bot takes it over. */
+/** Seconds a dropped player's seat is held for them to reconnect with the same session. */
 export const RECONNECT_SECONDS = 60;
 /** Bot "thinking" time before a turn, in ms. */
 const BOT_TURN_DELAY: [number, number] = [700, 1300];
 /** How long each bot level takes to notice a missed "Ochno!", in ms. */
 const BOT_CATCH_DELAY: Record<BotLevel, number> = { easy: 2600, normal: 1700, hard: 1100 };
 const BOT_NAMES = ['Maya', 'Omar', 'Lin', 'Ravi', 'Zoe', 'Kai'];
+const QUICK_RULES: StartMessage['rules'] = { stackDraws: false, drawUntilPlayable: false };
+
+/** Development only: a lower winning score, to reach the end of a match quickly. */
+const DEV_TARGET_SCORE =
+  process.env.NODE_ENV !== 'production' && process.env.DEV_TARGET_SCORE
+    ? Number(process.env.DEV_TARGET_SCORE)
+    : null;
 
 export type Seat = {
   /** Player id: the account id for people, `bot:<n>` for bots. */
@@ -53,41 +69,73 @@ export type Seat = {
   /** Current Colyseus session, null when not connected. */
   sessionId: string | null;
   connected: boolean;
-  /** True for bots, and for people whose seat a bot has taken over. */
-  isBot: boolean;
+  /** A real bot. */
+  bot: boolean;
+  /** A person whose seat a bot is playing for, and why. */
+  away: AwayReason | null;
   botLevel: BotLevel;
 };
 
 type AuthResult = JoinOptions & { userId: string };
 
+/** True when the server plays this seat: bots, and people a bot is standing in for. */
+const botPlays = (seat: Seat) => seat.bot || seat.away !== null;
+
 /**
- * One private Ochno table, joined by its 6-character code (the room id).
- * Lobby → host starts → the server runs the shared engine. Every client only ever
- * receives its own PlayerView and redacted events; the full state never leaves here.
+ * One Ochno table. Private tables are joined by their 6-character code (the room id) and
+ * started by the host; quick-match tables are public and start on their own, with bots
+ * filling the seats nobody took.
+ *
+ * The server runs the shared engine. Every client only ever receives its own PlayerView
+ * and redacted events; the full state never leaves here.
  */
 export class OchnoRoom extends Room {
   /** Swappable in tests. */
   static verify: Verifier = createVerifier(authConfigFromEnv());
   /** Multiplies bot delays; tests set it near 0. */
   static botSpeed = 1;
+  /** Turn length in ms; tests shorten it. */
+  static turnMs = TURN_SECONDS * 1000;
+  /** How long a quick-match table waits for people, in ms; tests shorten it. */
+  static quickFillMs = QUICK_FILL_SECONDS * 1000;
+  static reconnectSeconds = RECONNECT_SECONDS;
 
   override maxClients = MAX_PLAYERS;
 
+  mode: TableMode = 'private';
   readonly seats: Seat[] = [];
   hostId: string | null = null;
   game: GameState | null = null;
 
+  private rules: StartMessage['rules'] = QUICK_RULES;
   private random = createRandom(Date.now() | 0);
+
+  /** The pending bot move. */
+  private botTimer: Delayed | null = null;
+  /** The running turn clock of a person. */
   private turnTimer: Delayed | null = null;
+  private turnDeadline: number | null = null;
+  private turnOwner: string | null = null;
+  /** Timeouts in a row, per person. */
+  private timeouts = new Map<string, number>();
+
   private watchedVulnerable: string | null = null;
   private catchTimers: Delayed[] = [];
 
+  private fillTimer: Delayed | null = null;
+  private fillAt: number | null = null;
+  private starting = false;
+  private rematchVotes = new Set<string>();
+
   override async onCreate() {
+    this.mode = this.roomName === QUICK_ROOM_NAME ? 'quick' : 'private';
     this.roomId = await uniqueRoomCode();
-    await this.setPrivate(true);
+    if (this.mode === 'private') await this.setPrivate(true);
 
     this.onMessage('start', (client, payload) => this.handleStart(client, payload));
     this.onMessage('nextRound', (client) => this.handleNextRound(client));
+    this.onMessage('rematch', (client) => this.handleRematch(client));
+    this.onMessage('resume', (client) => this.handleResume(client));
     for (const type of ['play', 'draw', 'pass', 'callOchno', 'catchOchno']) {
       this.onMessage(type, (client, payload) => this.handleMove(client, type, payload));
     }
@@ -98,11 +146,13 @@ export class OchnoRoom extends Room {
     options: unknown,
     context: AuthContext,
   ): Promise<AuthResult> {
-    const parsed = JoinOptions.safeParse(options);
-    if (!parsed.success) throw new ServerError(400, 'Invalid join options');
-    if (parsed.data.protocolVersion !== PROTOCOL_VERSION) {
+    // Check the version before the shape: a newer app may send options we don't know.
+    const version = (options as { protocolVersion?: unknown } | undefined)?.protocolVersion;
+    if (version !== PROTOCOL_VERSION) {
       throw new ServerError(426, 'Please update Ochno to play online');
     }
+    const parsed = JoinOptions.safeParse(options);
+    if (!parsed.success) throw new ServerError(400, 'Invalid join options');
 
     let userId: string;
     try {
@@ -123,26 +173,28 @@ export class OchnoRoom extends Room {
   override onJoin(client: Client, _options: unknown, auth: AuthResult) {
     let seat = this.seats.find((s) => s.id === auth.userId);
     if (seat) {
-      // Coming back to a seat (e.g. after leaving mid-game): take it back from the bot.
-      Object.assign(seat, { sessionId: client.sessionId, connected: true, isBot: false });
+      // Coming back to a seat (e.g. after the app restarted): take it back from the bot.
+      Object.assign(seat, { sessionId: client.sessionId, connected: true, away: null });
+      this.timeouts.delete(seat.id);
     } else {
       seat = {
         id: auth.userId,
         name: auth.displayName,
         sessionId: client.sessionId,
         connected: true,
-        isBot: false,
+        bot: false,
+        away: null,
         botLevel: 'normal',
       };
       this.seats.push(seat);
     }
-    this.hostId ??= seat.id;
+    if (this.mode === 'private') this.hostId ??= seat.id;
 
     this.log('join', seat);
-    const welcome: WelcomeMessage = { playerId: seat.id, code: this.roomId };
-    client.send(ServerMessageType.welcome, welcome);
+    this.sendWelcome(client, seat);
     this.broadcastLobby();
-    if (this.game) this.sendState(client, seat.id, []);
+    if (this.game) this.publish([]);
+    else if (this.mode === 'quick') this.quickJoined();
   }
 
   override async onDrop(client: Client) {
@@ -150,16 +202,23 @@ export class OchnoRoom extends Room {
     if (seat) seat.connected = false;
     this.log('drop', seat);
     this.broadcastLobby();
-    await this.allowReconnection(client, RECONNECT_SECONDS);
+    try {
+      await this.allowReconnection(client, OchnoRoom.reconnectSeconds);
+    } catch {
+      // Expired: Colyseus calls onLeave next.
+    }
   }
 
   override onReconnect(client: Client) {
     const seat = this.seatOf(client);
     if (!seat) return;
     seat.connected = true;
+    // A bot covered while they were offline; an idle player still has to tap "I'm back".
+    if (seat.away === 'offline') seat.away = null;
     this.log('reconnect', seat);
+    this.sendWelcome(client, seat);
     this.broadcastLobby();
-    if (this.game) this.sendState(client, seat.id, []);
+    if (this.game) this.publish([]);
   }
 
   override onLeave(client: Client) {
@@ -168,57 +227,95 @@ export class OchnoRoom extends Room {
     this.log('leave', seat);
     seat.sessionId = null;
     seat.connected = false;
+    this.rematchVotes.delete(seat.id);
 
     if (!this.game) {
       this.seats.splice(this.seats.indexOf(seat), 1);
-      if (this.hostId === seat.id) this.hostId = this.seats.find((s) => !s.isBot)?.id ?? null;
+      if (this.hostId === seat.id) this.hostId = this.seats.find((s) => !s.bot)?.id ?? null;
     } else {
       // Mid-game, a bot keeps the seat warm so the others can finish.
-      seat.isBot = true;
-      this.scheduleBots();
+      seat.away = 'left';
+      this.scheduleTurn(false);
+      this.maybeRematch();
     }
     this.broadcastLobby();
   }
 
   override onDispose() {
-    this.clearBotTimers();
+    this.clearTimers();
+    this.fillTimer?.clear();
   }
 
   // -------------------------------------------------------------------------
-  // Messages
+  // Lobby
   // -------------------------------------------------------------------------
 
   private handleStart(client: Client, payload: unknown) {
     const seat = this.seatOf(client);
+    if (this.mode === 'quick') return this.sendError(client, 'notQuickMatch');
     if (!seat || seat.id !== this.hostId) return this.sendError(client, 'notHost');
     if (this.game) return this.sendError(client, 'alreadyStarted');
     const parsed = LobbyMessages.start.safeParse(payload);
     if (!parsed.success) return this.sendError(client, 'invalidMessage');
     const options: StartMessage = parsed.data;
 
-    if (options.fillWithBots) {
-      const taken = new Set(this.seats.map((s) => s.name));
-      const names = BOT_NAMES.filter((n) => !taken.has(n));
-      while (this.seats.length < MAX_PLAYERS) {
-        const n = this.seats.length;
-        this.seats.push({
-          id: `bot:${n}`,
-          name: names[n % names.length] ?? `Bot ${n}`,
-          sessionId: null,
-          connected: true,
-          isBot: true,
-          botLevel: options.botLevel,
-        });
-      }
-    }
+    if (options.fillWithBots) this.fillWithBots(options.botLevel);
     if (this.seats.length < 2) return this.sendError(client, 'notEnoughPlayers');
+    this.rules = options.rules;
+    this.startMatch();
+  }
 
+  /** Quick match: start when the table is full, or once the wait runs out. */
+  private quickJoined() {
+    if (this.seats.length >= MAX_PLAYERS) {
+      void this.startQuick();
+    } else if (!this.fillTimer) {
+      this.fillAt = Date.now() + OchnoRoom.quickFillMs;
+      this.fillTimer = this.clock.setTimeout(() => void this.startQuick(), OchnoRoom.quickFillMs);
+      this.broadcastLobby();
+    }
+  }
+
+  private async startQuick() {
+    this.fillTimer?.clear();
+    this.fillTimer = null;
+    this.fillAt = null;
+    if (this.game || this.starting || this.seats.length === 0) return;
+    this.starting = true;
+    // Stop matchmaking from sending anyone else here; returning players still get in by code.
+    await this.setPrivate(true);
+    this.fillWithBots('normal');
+    this.startMatch();
+  }
+
+  private fillWithBots(level: BotLevel) {
+    const taken = new Set(this.seats.map((s) => s.name));
+    const names = BOT_NAMES.filter((n) => !taken.has(n));
+    while (this.seats.length < MAX_PLAYERS) {
+      const n = this.seats.length;
+      this.seats.push({
+        id: `bot:${n}`,
+        name: names[n % names.length] ?? `Bot ${n}`,
+        sessionId: null,
+        connected: true,
+        bot: true,
+        away: null,
+        botLevel: level,
+      });
+    }
+  }
+
+  private startMatch() {
     const { state, events } = createMatch({
       players: this.seats.map((s) => ({ id: s.id, name: s.name })),
       seed: Math.floor(this.random() * 2 ** 31),
-      rules: options.rules,
+      rules: DEV_TARGET_SCORE ? { ...this.rules, targetScore: DEV_TARGET_SCORE } : this.rules,
     });
     this.game = state;
+    this.rematchVotes.clear();
+    this.timeouts.clear();
+    this.watchedVulnerable = null;
+    this.log('start', undefined);
     this.broadcastLobby();
     this.publish(events);
   }
@@ -229,6 +326,33 @@ export class OchnoRoom extends Room {
     if (this.game.status !== 'roundOver') return; // someone else already dealt
     this.apply({ type: 'nextRound' }, client);
   }
+
+  private handleRematch(client: Client) {
+    const seat = this.seatOf(client);
+    if (!seat || this.game?.status !== 'matchOver') return;
+    // Asking for a rematch means you're back at the table.
+    if (seat.away !== null) this.takeBack(seat);
+    this.rematchVotes.add(seat.id);
+    this.broadcastLobby();
+    this.maybeRematch();
+  }
+
+  /** A new match once every person still playing has asked for one. */
+  private maybeRematch() {
+    if (this.game?.status !== 'matchOver' || this.rematchVotes.size === 0) return;
+    const playing = this.seats.filter((s) => !s.bot && s.connected && s.away === null);
+    if (playing.every((s) => this.rematchVotes.has(s.id))) this.startMatch();
+  }
+
+  private handleResume(client: Client) {
+    const seat = this.seatOf(client);
+    if (!seat || seat.away === null) return;
+    this.takeBack(seat);
+  }
+
+  // -------------------------------------------------------------------------
+  // Game
+  // -------------------------------------------------------------------------
 
   private handleMove(client: Client, type: string, payload: unknown) {
     const seat = this.seatOf(client);
@@ -243,12 +367,10 @@ export class OchnoRoom extends Room {
       this.sendState(client, seat.id, []);
       return;
     }
-    this.apply(parsed.action, client);
+    // Playing a move yourself means you're back.
+    if (seat.away !== null) this.takeBack(seat);
+    if (this.apply(parsed.action, client)) this.timeouts.delete(seat.id);
   }
-
-  // -------------------------------------------------------------------------
-  // Game
-  // -------------------------------------------------------------------------
 
   private apply(action: Action, client?: Client): boolean {
     if (!this.game) return false;
@@ -262,13 +384,14 @@ export class OchnoRoom extends Room {
     return true;
   }
 
-  /** Sends every connected player their own view, then lets bots react. */
+  /** Starts the turn clock or the bot, then sends every connected player their own view. */
   private publish(events: GameEvent[]) {
+    const newTurn = events.some((e) => e.type === 'turnStarted' || e.type === 'roundStarted');
+    this.scheduleTurn(newTurn);
     for (const seat of this.seats) {
       const client = seat.sessionId ? this.clients.getById(seat.sessionId) : undefined;
       if (client) this.sendState(client, seat.id, events);
     }
-    this.scheduleBots();
   }
 
   private sendState(client: Client, playerId: string, events: GameEvent[]) {
@@ -276,57 +399,136 @@ export class OchnoRoom extends Room {
     const message: StateMessage = {
       view: viewFor(this.game, playerId),
       events: eventsFor(events, playerId),
+      clock: this.turnClock(),
     };
     client.send(ServerMessageType.state, message);
   }
 
-  private scheduleBots() {
-    this.turnTimer?.clear();
-    this.turnTimer = null;
+  private turnClock(): TurnClock | null {
+    if (this.turnDeadline === null || this.turnOwner === null) return null;
+    return {
+      playerId: this.turnOwner,
+      msLeft: Math.max(0, this.turnDeadline - Date.now()),
+      totalMs: OchnoRoom.turnMs,
+    };
+  }
+
+  /**
+   * Whoever's turn it is: a bot gets a short think, a person gets the turn clock.
+   * The clock restarts on a new turn, and keeps running when the same turn goes on
+   * (e.g. after drawing a playable card).
+   */
+  private scheduleTurn(newTurn: boolean) {
+    this.botTimer?.clear();
+    this.botTimer = null;
     const game = this.game;
     if (!game || game.status !== 'playing') {
-      this.clearBotTimers();
+      this.stopClock();
+      this.clearCatchTimers();
       return;
     }
 
-    const turnSeat = this.seats[game.round.turn];
-    if (turnSeat?.isBot) {
+    const seat = this.seats[game.round.turn]!;
+    if (botPlays(seat)) {
+      this.stopClock();
       const [min, max] = BOT_TURN_DELAY;
       const delay = (min + this.random() * (max - min)) * OchnoRoom.botSpeed;
-      this.turnTimer = this.clock.setTimeout(() => this.botAct(turnSeat), delay);
+      this.botTimer = this.clock.setTimeout(() => this.botAct(seat), delay);
+    } else if (newTurn || this.turnOwner !== seat.id || this.turnDeadline === null) {
+      this.stopClock();
+      this.turnOwner = seat.id;
+      this.turnDeadline = Date.now() + OchnoRoom.turnMs;
+      this.turnTimer = this.clock.setTimeout(() => this.turnTimedOut(seat), OchnoRoom.turnMs);
     }
 
+    this.watchOchno(game);
+  }
+
+  /** Out of time: draw (and pass) for them. Offline or idle too often, a bot takes over. */
+  private turnTimedOut(seat: Seat) {
+    this.turnTimer = null;
+    this.turnDeadline = null;
+    const game = this.game;
+    if (!game || game.status !== 'playing' || currentPlayerId(game) !== seat.id) return;
+    if (botPlays(seat)) return;
+
+    if (!seat.connected) {
+      this.log('timeout (offline)', seat);
+      this.handOver(seat, 'offline');
+      return;
+    }
+
+    const count = (this.timeouts.get(seat.id) ?? 0) + 1;
+    this.timeouts.set(seat.id, count);
+    this.log(`timeout ${count}`, seat);
+
+    // Draw, and if that left them holding a playable card, pass it.
+    for (let i = 0; i < 2 && this.game?.status === 'playing'; i++) {
+      if (currentPlayerId(this.game) !== seat.id) break;
+      if (!this.apply(timeoutAction(this.game))) break;
+    }
+    if (count >= TIMEOUTS_BEFORE_TAKEOVER) this.handOver(seat, 'idle');
+  }
+
+  /** A bot plays for this person from now on. */
+  private handOver(seat: Seat, reason: AwayReason) {
+    seat.away = reason;
+    this.broadcastLobby();
+    this.scheduleTurn(false);
+    this.maybeRematch();
+  }
+
+  /** The person plays their seat again. */
+  private takeBack(seat: Seat) {
+    seat.away = null;
+    this.timeouts.delete(seat.id);
+    this.log('back', seat);
+    this.broadcastLobby();
+    if (this.game) this.publish([]);
+  }
+
+  private watchOchno(game: GameState) {
     const vulnerable = game.round.ochnoVulnerable;
-    if (vulnerable !== this.watchedVulnerable) {
-      this.watchedVulnerable = vulnerable;
-      if (vulnerable) {
-        for (const bot of this.seats.filter((s) => s.isBot && s.id !== vulnerable)) {
-          const delay =
-            BOT_CATCH_DELAY[bot.botLevel] * (0.8 + this.random() * 0.4) * OchnoRoom.botSpeed;
-          this.catchTimers.push(this.clock.setTimeout(() => this.botCatch(bot), delay));
-        }
-      }
+    if (vulnerable === this.watchedVulnerable) return;
+    this.watchedVulnerable = vulnerable;
+    if (!vulnerable) return;
+    for (const bot of this.seats.filter((s) => botPlays(s) && s.id !== vulnerable)) {
+      const delay =
+        BOT_CATCH_DELAY[bot.botLevel] * (0.8 + this.random() * 0.4) * OchnoRoom.botSpeed;
+      this.catchTimers.push(this.clock.setTimeout(() => this.botCatch(bot), delay));
     }
   }
 
   private botAct(seat: Seat) {
-    this.turnTimer = null;
-    if (!this.game || !seat.isBot) return;
+    this.botTimer = null;
+    if (!this.game || !botPlays(seat)) return;
     const action = chooseBotAction(viewFor(this.game, seat.id), seat.botLevel, this.random);
     if (action) this.apply(action);
   }
 
   private botCatch(seat: Seat) {
-    if (!this.game || !seat.isBot || !this.game.round.ochnoVulnerable) return;
+    if (!this.game || !botPlays(seat) || !this.game.round.ochnoVulnerable) return;
     const action = chooseBotAction(viewFor(this.game, seat.id), seat.botLevel, this.random);
     if (action?.type === 'catchOchno') this.apply(action);
   }
 
-  private clearBotTimers() {
+  private stopClock() {
     this.turnTimer?.clear();
     this.turnTimer = null;
+    this.turnDeadline = null;
+    this.turnOwner = null;
+  }
+
+  private clearCatchTimers() {
     for (const t of this.catchTimers) t.clear();
     this.catchTimers = [];
+  }
+
+  private clearTimers() {
+    this.botTimer?.clear();
+    this.botTimer = null;
+    this.stopClock();
+    this.clearCatchTimers();
   }
 
   // -------------------------------------------------------------------------
@@ -334,7 +536,7 @@ export class OchnoRoom extends Room {
   // -------------------------------------------------------------------------
 
   private log(event: string, seat: Seat | undefined) {
-    logger.info(`[${this.roomId}] ${event} ${seat ? `${seat.name} (${seat.sessionId})` : '?'}`);
+    logger.info(`[${this.roomId}] ${event}${seat ? ` ${seat.name} (${seat.sessionId})` : ''}`);
   }
 
   private seatOf(client: Client): Seat | undefined {
@@ -344,6 +546,7 @@ export class OchnoRoom extends Room {
   lobbyState(): LobbyState {
     return {
       code: this.roomId,
+      mode: this.mode,
       status: this.game ? 'playing' : 'lobby',
       hostId: this.hostId ?? '',
       maxPlayers: MAX_PLAYERS,
@@ -351,10 +554,18 @@ export class OchnoRoom extends Room {
         id: s.id,
         name: s.name,
         isHost: s.id === this.hostId,
-        isBot: s.isBot,
+        isBot: s.bot,
+        away: s.away,
         connected: s.connected,
       })),
+      fillInMs: this.fillAt === null ? null : Math.max(0, this.fillAt - Date.now()),
+      rematchVotes: [...this.rematchVotes],
     };
+  }
+
+  private sendWelcome(client: Client, seat: Seat) {
+    const welcome: WelcomeMessage = { playerId: seat.id, code: this.roomId };
+    client.send(ServerMessageType.welcome, welcome);
   }
 
   private broadcastLobby() {

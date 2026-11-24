@@ -1,4 +1,9 @@
-import { isRoomCode, normalizeRoomCode, ROOM_CODE_LENGTH } from '@ochno/protocol';
+import {
+  isRoomCode,
+  normalizeRoomCode,
+  QUICK_FILL_SECONDS,
+  ROOM_CODE_LENGTH,
+} from '@ochno/protocol';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
@@ -18,11 +23,13 @@ import { useOnline } from '@/game/online';
 import { describeJoinError, OnlineSession } from '@/game/onlineSession';
 import { loadDisplayName, saveDisplayName } from '@/net/identity';
 
-/** Play online: pick a name, then create a table or join one with its code. */
+type Kind = 'quick' | 'create' | 'join';
+
+/** Play online: pick a name, then quick match, create a table, or join one with its code. */
 export default function PlayOnline() {
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
-  const [busy, setBusy] = useState<'create' | 'join' | null>(null);
+  const [busy, setBusy] = useState<Kind | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -32,15 +39,17 @@ export default function PlayOnline() {
   const cleanName = name.trim();
   const cleanCode = normalizeRoomCode(code);
 
-  async function go(kind: 'create' | 'join') {
+  async function go(kind: Kind) {
     setBusy(kind);
     setError(null);
     try {
       await saveDisplayName(cleanName);
       const session =
-        kind === 'create'
-          ? await OnlineSession.create(cleanName)
-          : await OnlineSession.join(cleanCode, cleanName);
+        kind === 'quick'
+          ? await OnlineSession.quick(cleanName)
+          : kind === 'create'
+            ? await OnlineSession.create(cleanName)
+            : await OnlineSession.join(cleanCode, cleanName);
       useOnline.getState().set(session);
       router.replace('/lobby');
     } catch (e) {
@@ -74,13 +83,26 @@ export default function PlayOnline() {
           />
 
           <View style={styles.block}>
-            <SectionLabel>START A TABLE</SectionLabel>
+            <SectionLabel>QUICK MATCH</SectionLabel>
+            <Text style={styles.help}>
+              {`Play with whoever is online. Bots fill the empty seats after ${QUICK_FILL_SECONDS} seconds.`}
+            </Text>
+            <Button
+              label="Quick match"
+              variant="volt"
+              onPress={() => void go('quick')}
+              disabled={!cleanName || busy !== null}
+              busy={busy === 'quick'}
+            />
+          </View>
+
+          <View style={styles.block}>
+            <SectionLabel>PLAY WITH FRIENDS</SectionLabel>
             <Text style={styles.help}>
               You get a code to share. Empty seats can be filled with bots.
             </Text>
             <Button
               label="Create table"
-              variant="volt"
               onPress={() => void go('create')}
               disabled={!cleanName}
               busy={busy === 'create'}
@@ -88,7 +110,7 @@ export default function PlayOnline() {
           </View>
 
           <View style={styles.block}>
-            <SectionLabel>JOIN A FRIEND</SectionLabel>
+            <SectionLabel>JOIN WITH A CODE</SectionLabel>
             <TextInput
               value={code}
               onChangeText={(t) => setCode(normalizeRoomCode(t).slice(0, ROOM_CODE_LENGTH))}
@@ -101,6 +123,7 @@ export default function PlayOnline() {
             />
             <Button
               label="Join table"
+              variant="secondary"
               onPress={() => void go('join')}
               disabled={!cleanName || !isRoomCode(cleanCode)}
               busy={busy === 'join'}

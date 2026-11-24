@@ -12,10 +12,19 @@ import { z } from 'zod';
  * Bump when a message shape changes incompatibly.
  * The server refuses clients on a different version and the app asks the player to update.
  */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
-/** Name of the Colyseus room that hosts an Ochno match. */
+/** Name of the Colyseus room for private tables, joined by code. */
 export const ROOM_NAME = 'ochno';
+/** Name of the Colyseus room for quick match: public tables that fill with bots. */
+export const QUICK_ROOM_NAME = 'ochno_quick';
+
+/** Seconds a player has for each turn. On timeout the server draws and passes for them. */
+export const TURN_SECONDS = 20;
+/** Timeouts in a row before a bot takes over the seat until the player taps "I'm back". */
+export const TIMEOUTS_BEFORE_TAKEOVER = 2;
+/** Seconds a quick-match table waits for people before bots fill the empty seats. */
+export const QUICK_FILL_SECONDS = 20;
 
 export const MAX_PLAYERS = 4;
 export const MIN_PLAYERS = 2;
@@ -80,24 +89,42 @@ export const LobbyMessages = {
   }),
   /** Deal the next round once the scores are shown. Any seated player may send it. */
   nextRound: z.object({}),
+  /** After the match: vote for a new one with the same seats. Starts once everyone voted. */
+  rematch: z.object({}),
+  /** Take your seat back from the bot that played for you after you timed out. */
+  resume: z.object({}),
 } as const;
 export type StartMessage = z.infer<typeof LobbyMessages.start>;
+
+/** Why a bot is playing for a person. */
+export type AwayReason = 'idle' | 'offline' | 'left';
 
 export type SeatInfo = {
   /** Player id (the account id), stable across reconnects. */
   id: string;
   name: string;
   isHost: boolean;
+  /** A real bot (not a person). */
   isBot: boolean;
+  /** A person whose seat a bot is playing for, and why; null while they play themselves. */
+  away: AwayReason | null;
   connected: boolean;
 };
 
+export type TableMode = 'private' | 'quick';
+
 export type LobbyState = {
   code: string;
+  mode: TableMode;
   status: 'lobby' | 'playing';
+  /** Empty for quick-match tables, which have no host. */
   hostId: string;
   maxPlayers: number;
   seats: SeatInfo[];
+  /** Quick match: ms until bots fill the empty seats and the game starts. */
+  fillInMs: number | null;
+  /** After the match: players who want a rematch. */
+  rematchVotes: string[];
 };
 
 /** Sent to a client right after it joins. */
@@ -193,7 +220,15 @@ export const ServerMessageType = {
   error: 'error',
 } as const;
 
-export type StateMessage = { view: PlayerView; events: GameEvent[] };
+/** The running turn clock. Relative, so the phone's clock doesn't matter. */
+export type TurnClock = { playerId: string; msLeft: number; totalMs: number };
+
+export type StateMessage = {
+  view: PlayerView;
+  events: GameEvent[];
+  /** Null between rounds and while a bot is playing the turn. */
+  clock: TurnClock | null;
+};
 
 export type ErrorCode =
   | GameErrorCode
@@ -203,7 +238,8 @@ export type ErrorCode =
   | 'gameNotStarted'
   | 'notHost'
   | 'notEnoughPlayers'
-  | 'alreadyStarted';
+  | 'alreadyStarted'
+  | 'notQuickMatch';
 
 export type ErrorMessage = { code: ErrorCode; message: string };
 
@@ -227,6 +263,7 @@ const ERROR_TEXT: Record<ErrorCode, string> = {
   notHost: 'Only the host can do that.',
   notEnoughPlayers: 'You need at least two players, or turn on bots.',
   alreadyStarted: 'The game has already started.',
+  notQuickMatch: 'Quick-match tables start on their own.',
 };
 
 export function errorMessage(code: ErrorCode): ErrorMessage {

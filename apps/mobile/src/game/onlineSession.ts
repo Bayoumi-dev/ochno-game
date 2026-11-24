@@ -1,6 +1,7 @@
 import { ColyseusSDK, type Room } from '@colyseus/sdk';
 import {
   PROTOCOL_VERSION,
+  QUICK_ROOM_NAME,
   ROOM_NAME,
   ServerMessageType,
   type ErrorMessage,
@@ -10,6 +11,7 @@ import {
   type WelcomeMessage,
 } from '@ochno/protocol';
 
+import { clearActiveTable, saveActiveTable, type ActiveTable } from '@/net/activeTable';
 import { getAuthToken } from '@/net/identity';
 import { getServerUrl } from '@/net/serverUrl';
 
@@ -19,6 +21,8 @@ export type SessionSnapshot = {
   code: string;
   playerId: string;
   lobby: LobbyState | null;
+  /** Quick match: when (Date.now() ms) bots fill the empty seats. */
+  fillDeadline: number | null;
   /** Lobby-level error (game errors go to the game screen). */
   error: string | null;
   /** The connection dropped and the client is trying to get back in. */
@@ -36,22 +40,31 @@ export class OnlineSession {
     code: '',
     playerId: '',
     lobby: null,
+    fillDeadline: null,
     error: null,
     reconnecting: false,
     closed: false,
   };
   private lastState: StateMessage | null = null;
+  private lastStateAt = 0;
   private watchers = new Set<(s: SessionSnapshot) => void>();
   private gameListener: GameListener | null = null;
   private leaving = false;
 
   private constructor(private readonly room: Room) {
-    room.onMessage(ServerMessageType.welcome, (m: WelcomeMessage) =>
-      this.update({ code: m.code, playerId: m.playerId }),
+    room.onMessage(ServerMessageType.welcome, (m: WelcomeMessage) => {
+      this.update({ code: m.code, playerId: m.playerId });
+      this.remember();
+    });
+    room.onMessage(ServerMessageType.lobby, (m: LobbyState) =>
+      this.update({
+        lobby: m,
+        fillDeadline: m.fillInMs === null ? null : Date.now() + m.fillInMs,
+      }),
     );
-    room.onMessage(ServerMessageType.lobby, (m: LobbyState) => this.update({ lobby: m }));
     room.onMessage(ServerMessageType.state, (m: StateMessage) => {
       this.lastState = m;
+      this.lastStateAt = Date.now();
       this.gameListener?.onUpdate(m);
     });
     room.onMessage(ServerMessageType.error, (m: ErrorMessage) => {
@@ -67,6 +80,7 @@ export class OnlineSession {
     room.onReconnect(() => {
       console.log('[ochno] reconnected');
       this.update({ reconnecting: false });
+      this.remember();
     });
     room.onError((code: number, message?: string) => {
       console.log(`[ochno] room error ${code}: ${message ?? ''}`);
@@ -74,6 +88,7 @@ export class OnlineSession {
     room.onLeave((code: number) => {
       console.log(`[ochno] left table (${code})`);
       if (!this.leaving) this.update({ closed: true, reconnecting: false });
+      void clearActiveTable();
     });
   }
 
@@ -87,6 +102,25 @@ export class OnlineSession {
   static async join(code: string, displayName: string): Promise<OnlineSession> {
     const sdk = await connectSdk();
     return new OnlineSession(await sdk.joinById(code, joinOptions(displayName)));
+  }
+
+  /** Quick match: a public table that starts on its own, with bots in the empty seats. */
+  static async quick(displayName: string): Promise<OnlineSession> {
+    const sdk = await connectSdk();
+    return new OnlineSession(await sdk.joinOrCreate(QUICK_ROOM_NAME, joinOptions(displayName)));
+  }
+
+  /**
+   * Back to a table after the app restarted. The reconnection token works for a minute;
+   * after that the server still gives your seat back when you join with its code.
+   */
+  static async rejoin(table: ActiveTable, displayName: string): Promise<OnlineSession> {
+    const sdk = await connectSdk();
+    try {
+      return new OnlineSession(await sdk.reconnect(table.reconnectionToken));
+    } catch {
+      return new OnlineSession(await sdk.joinById(table.code, joinOptions(displayName)));
+    }
   }
 
   get current(): SessionSnapshot {
@@ -105,10 +139,29 @@ export class OnlineSession {
     this.room.send('start', options);
   }
 
+  /** After the match: ask for another one with the same seats. */
+  rematch() {
+    this.room.send('rematch', {});
+  }
+
+  /** Take your seat back from the bot that played while you were away. */
+  resume() {
+    this.room.send('resume', {});
+  }
+
   leave() {
     this.leaving = true;
     this.gameListener = null;
+    void clearActiveTable();
     void this.room.leave(true).catch(() => undefined);
+  }
+
+  private remember() {
+    if (this.leaving || !this.snapshot.code) return;
+    void saveActiveTable({
+      code: this.snapshot.code,
+      reconnectionToken: this.room.reconnectionToken,
+    });
   }
 
   /** The game screen's view of this table. Disposing it leaves the table. */
@@ -116,7 +169,13 @@ export class OnlineSession {
     return {
       start: (listener) => {
         this.gameListener = listener;
-        if (this.lastState) listener.onUpdate(this.lastState);
+        const last = this.lastState;
+        if (last) {
+          // The clock kept running since this arrived.
+          const elapsed = Date.now() - this.lastStateAt;
+          const clock = last.clock && { ...last.clock, msLeft: last.clock.msLeft - elapsed };
+          listener.onUpdate({ ...last, clock });
+        }
       },
       send: (move) => this.sendMove(move),
       dispose: () => this.leave(),

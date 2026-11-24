@@ -3,17 +3,36 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { color, font, radius, space } from '@/design/tokens';
 
+export type RematchState = {
+  onPress: () => void;
+  /** You already asked for one. */
+  voted: boolean;
+  /** Names of the other people who already asked. */
+  wanting: string[];
+  /** Names of the people who haven't asked yet. */
+  waitingFor: string[];
+};
+
 type Props = {
   view: PlayerView;
   lastPoints: number;
   onNextRound: () => void;
-  /** Offline only; online tables go home after the match. */
+  /** Offline: start a new game against the bots. */
   onPlayAgain?: () => void;
+  /** Online: a new match with the same seats once everyone agrees. */
+  rematch?: RematchState;
   onLeave: () => void;
 };
 
 /** Scores after a round, or the winner after the match. */
-export function RoundOverSheet({ view, lastPoints, onNextRound, onPlayAgain, onLeave }: Props) {
+export function RoundOverSheet({
+  view,
+  lastPoints,
+  onNextRound,
+  onPlayAgain,
+  rematch,
+  onLeave,
+}: Props) {
   const visible = view.status === 'roundOver' || view.status === 'matchOver';
   const matchOver = view.status === 'matchOver';
   const winnerId = matchOver ? view.matchWinnerId : view.roundWinnerId;
@@ -74,6 +93,28 @@ export function RoundOverSheet({ view, lastPoints, onNextRound, onPlayAgain, onL
                   <Text style={styles.primaryText}>Play again</Text>
                 </Pressable>
               )}
+              {rematch && (
+                <Pressable
+                  onPress={rematch.onPress}
+                  disabled={rematch.voted}
+                  style={[styles.button, styles.primary, rematch.voted && styles.waiting]}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: rematch.voted }}
+                >
+                  <Text style={[styles.primaryText, rematch.voted && styles.waitingText]}>
+                    {rematch.voted ? 'Waiting for the others…' : 'Rematch'}
+                  </Text>
+                </Pressable>
+              )}
+              {rematch && (
+                <Text style={styles.target} accessibilityLiveRegion="polite">
+                  {rematch.voted
+                    ? `Waiting for ${rematch.waitingFor.join(', ') || 'the table'}`
+                    : rematch.wanting.length > 0
+                      ? `${rematch.wanting.join(', ')} ${rematch.wanting.length === 1 ? 'wants' : 'want'} a rematch`
+                      : 'Starts when everyone taps Rematch'}
+                </Text>
+              )}
               <Pressable onPress={onLeave} style={styles.button} accessibilityRole="button">
                 <Text style={styles.secondaryText}>Home</Text>
               </Pressable>
@@ -132,5 +173,7 @@ const styles = StyleSheet.create({
   },
   primary: { backgroundColor: color.cream, marginTop: space.lg },
   primaryText: { color: color.ink, fontFamily: font.uiBold, fontSize: 18 },
+  waiting: { backgroundColor: color.surfaceRaised },
+  waitingText: { color: color.textMuted, fontSize: 16 },
   secondaryText: { color: color.text, fontFamily: font.uiBold, fontSize: 16 },
 });

@@ -1,6 +1,6 @@
 import config from '@colyseus/tools';
 import { createEndpoint, createRouter, defineRoom } from 'colyseus';
-import { PROTOCOL_VERSION, ROOM_NAME, type HealthResponse } from '@ochno/protocol';
+import { PROTOCOL_VERSION, QUICK_ROOM_NAME, ROOM_NAME, type HealthResponse } from '@ochno/protocol';
 
 import { OchnoRoom } from './rooms/OchnoRoom';
 
@@ -15,6 +15,7 @@ const health = createEndpoint('/health', { method: 'GET' }, async (): Promise<He
 export default config({
   rooms: {
     [ROOM_NAME]: defineRoom(OchnoRoom),
+    [QUICK_ROOM_NAME]: defineRoom(OchnoRoom),
   },
   routes: createRouter({ health }),
 });

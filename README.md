@@ -41,7 +41,9 @@ The home screen shows whether the app can reach the server. On a physical phone,
 ### Playing online in development
 
 1. Start the game server: `pnpm dev:server` (port 2567).
-2. On each device, open the app, tap **Play online**, enter a name. One device taps **Create table** and shares the 6-character code; the other enters it and taps **Join table**. The host taps **Start game** (empty seats can be filled with bots).
+2. On each device, open the app, tap **Play online**, enter a name. One device taps **Create table** and shares the 6-character code; the other enters it and taps **Join table**. The host taps **Start game** (empty seats can be filled with bots). Or both tap **Quick match**: they land at the same public table, which starts on its own after 20 seconds with bots in the empty seats.
+
+Each turn has a 20-second clock. When it runs out the server draws (and passes) for you; after two timeouts in a row a bot plays your seat until you tap **I'm back**. If the app closes mid-game, the home screen offers **Rejoin**. To reach the end of a match quickly, start the server with `DEV_TARGET_SCORE=50` (development only).
 
 Without Supabase configured, each device gets a random development identity (`dev:<id>`), which the server accepts only outside production. See `apps/mobile/.env.example`, `apps/server/.env.example` and `supabase/README.md` to switch to real anonymous accounts.
 

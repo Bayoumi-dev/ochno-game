@@ -1,5 +1,5 @@
 import type { GameEvent, PlayerView, Suit } from '@ochno/engine';
-import type { ErrorMessage } from '@ochno/protocol';
+import type { ErrorMessage, TurnClock } from '@ochno/protocol';
 
 /** A move the local player makes. The client adds who made it and the state version. */
 export type Move =
@@ -10,7 +10,12 @@ export type Move =
   | { type: 'catchOchno'; targetId: string }
   | { type: 'nextRound' };
 
-export type GameUpdate = { view: PlayerView; events: GameEvent[] };
+export type GameUpdate = {
+  view: PlayerView;
+  events: GameEvent[];
+  /** Online only: the running turn clock. */
+  clock?: TurnClock | null;
+};
 
 export type GameListener = {
   onUpdate: (update: GameUpdate) => void;

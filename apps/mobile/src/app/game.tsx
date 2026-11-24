@@ -1,7 +1,15 @@
 import type { BotLevel } from '@ochno/engine';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect } from 'react';
-import { Alert, BackHandler, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import {
+  Alert,
+  BackHandler,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionBar } from '@/components/table/ActionBar';
@@ -11,6 +19,7 @@ import { RoundOverSheet } from '@/components/table/RoundOverSheet';
 import { SuitPicker } from '@/components/table/SuitPicker';
 import { TableCenter } from '@/components/table/TableCenter';
 import { TopBar } from '@/components/table/TopBar';
+import { ClockBar } from '@/components/table/TurnClock';
 import { color, font, radius, seatColor, space } from '@/design/tokens';
 import { OfflineGame } from '@/game/offlineGame';
 import { useOnline } from '@/game/online';
@@ -18,6 +27,7 @@ import { useGame } from '@/game/store';
 import { matchHint, opponentsInOrder, turnPrompt } from '@/game/text';
 
 const BOT_NAMES = ['Maya', 'Omar', 'Lin'];
+const noop = () => undefined;
 
 function newOfflineGame(level: BotLevel) {
   return new OfflineGame({
@@ -40,6 +50,7 @@ export default function GameScreen() {
   const g = useGame();
   const connectionLost = useOnline((s) => online && Boolean(s.snapshot?.closed));
   const reconnecting = useOnline((s) => online && Boolean(s.snapshot?.reconnecting));
+  const lobby = useOnline((s) => (online ? (s.snapshot?.lobby ?? null) : null));
 
   useEffect(() => {
     if (online) {
@@ -89,13 +100,37 @@ export default function GameScreen() {
   if (!view) return <View style={styles.screen} />;
 
   const me = view.players.find((p) => p.id === view.you);
-  const yourTurn = view.status === 'playing' && view.turnPlayerId === view.you;
+  const seatOf = (id: string) => lobby?.seats.find((s) => s.id === id);
+  const mySeat = view.you ? seatOf(view.you) : undefined;
+  // While a bot plays for you, your controls wait until you tap "I'm back".
+  const away = Boolean(mySeat?.away);
+  const yourTurn = view.status === 'playing' && view.turnPlayerId === view.you && !away;
   const opponents = opponentsInOrder(view);
   const catchTarget = view.players.find((p) => p.catchable && p.id !== view.you);
   const canCall =
     view.status === 'playing' && view.hand.length > 0 && view.hand.length <= 2 && !me?.calledOchno;
   const threat = opponents.reduce((a, b) => (b.cardCount < a.cardCount ? b : a), opponents[0]!);
-  const prompt = turnPrompt(view);
+  const prompt =
+    away && view.status === 'playing' && view.turnPlayerId === view.you
+      ? { strong: 'A bot', rest: ' is playing your turn' }
+      : turnPrompt(view);
+
+  // Online extras: who's away, the turn clock and rematch votes.
+  const clockFor = (id: string) =>
+    view.status === 'playing' && g.clock?.playerId === id && !seatOf(id)?.away ? g.clock : null;
+  const myClock = view.you ? clockFor(view.you) : null;
+  const people = (lobby?.seats ?? []).filter((s) => !s.isBot && s.connected && !s.away);
+  const votes = lobby?.rematchVotes ?? [];
+  const rematch = online
+    ? {
+        onPress: () => useOnline.getState().session?.rematch(),
+        voted: Boolean(view.you && votes.includes(view.you)),
+        wanting: people.filter((s) => s.id !== view.you && votes.includes(s.id)).map((s) => s.name),
+        waitingFor: people
+          .filter((s) => s.id !== view.you && !votes.includes(s.id))
+          .map((s) => s.name),
+      }
+    : undefined;
 
   const usableHeight = height - insets.top - insets.bottom;
   const tableSize = Math.min(width - space.md * 2, usableHeight * 0.46);
@@ -109,6 +144,20 @@ export default function GameScreen() {
           <Text style={styles.bannerText}>Connection lost · reconnecting…</Text>
         </View>
       )}
+      {!reconnecting && away && (
+        <View style={[styles.banner, styles.awayBanner]} accessibilityLiveRegion="polite">
+          <Text style={[styles.bannerText, styles.awayText]}>
+            You ran out of time. A bot is playing for you.
+          </Text>
+          <Pressable
+            onPress={() => useOnline.getState().session?.resume()}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.backText}>{"I'm back"}</Text>
+          </Pressable>
+        </View>
+      )}
 
       <View style={styles.chips}>
         {opponents.map((p) => (
@@ -117,6 +166,9 @@ export default function GameScreen() {
             player={p}
             isTurn={view.status === 'playing' && view.turnPlayerId === p.id}
             avatarColor={seatColor(view.players.findIndex((x) => x.id === p.id))}
+            clock={clockFor(p.id)}
+            away={seatOf(p.id)?.away ?? null}
+            connected={seatOf(p.id)?.connected ?? true}
           />
         ))}
       </View>
@@ -152,6 +204,8 @@ export default function GameScreen() {
         </View>
       </View>
 
+      {myClock && yourTurn && <ClockBar deadline={myClock.deadline} totalMs={myClock.totalMs} />}
+
       <Hand
         cards={view.hand}
         width={width}
@@ -159,7 +213,7 @@ export default function GameScreen() {
         playableIds={view.playableCardIds}
         selectedId={g.selectedCardId}
         dimUnplayable={yourTurn}
-        onPress={g.select}
+        onPress={away ? noop : g.select}
       />
 
       <ActionBar
@@ -192,6 +246,7 @@ export default function GameScreen() {
         lastPoints={g.lastRoundPoints}
         onNextRound={g.nextRound}
         onPlayAgain={online ? undefined : () => g.connect(newOfflineGame(level))}
+        rematch={rematch}
         onLeave={goHome}
       />
     </SafeAreaView>
@@ -225,4 +280,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   bannerText: { color: color.white, fontFamily: font.uiBold, fontSize: 14 },
+  awayBanner: {
+    flexDirection: 'row',
+    gap: space.sm,
+    paddingLeft: space.md,
+    paddingRight: 6,
+    paddingVertical: 6,
+    backgroundColor: color.volt,
+  },
+  awayText: { flex: 1, color: color.ink, fontSize: 13 },
+  backButton: {
+    backgroundColor: color.ink,
+    borderRadius: radius.pill,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+  },
+  backText: { color: color.text, fontFamily: font.uiBold, fontSize: 14 },
+  pressed: { opacity: 0.75 },
 });

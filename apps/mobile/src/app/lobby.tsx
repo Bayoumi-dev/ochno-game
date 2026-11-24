@@ -1,9 +1,10 @@
-import { MAX_PLAYERS, type StartMessage } from '@ochno/protocol';
+import { MAX_PLAYERS, type SeatInfo, type StartMessage } from '@ochno/protocol';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useSecondsLeft } from '@/components/table/TurnClock';
 import { Button, SectionLabel, ToggleRow } from '@/components/ui';
 import { color, font, radius, seatColor, space } from '@/design/tokens';
 import { useOnline } from '@/game/online';
@@ -57,9 +58,30 @@ export default function Lobby() {
     );
   }
 
+  // Wait for the first seat list so a quick match doesn't flash the private layout.
+  if (!lobby) return <View style={styles.screen} />;
+
   const code = snapshot.code;
-  const seats = lobby?.seats ?? [];
+  const seats = lobby.seats;
   const host = seats.find((s) => s.isHost);
+
+  if (lobby.mode === 'quick') {
+    return (
+      <SafeAreaView style={styles.screen}>
+        <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
+          <Pressable onPress={leave} accessibilityRole="button" hitSlop={12}>
+            <Text style={styles.back}>‹ Cancel</Text>
+          </Pressable>
+          <Text style={styles.title} accessibilityRole="header">
+            Finding players…
+          </Text>
+          <FillCountdown deadline={snapshot.fillDeadline} />
+          <SectionLabel>{`PLAYERS ${seats.length}/${MAX_PLAYERS}`}</SectionLabel>
+          <Seats seats={seats} you={snapshot.playerId} emptyText="Bot joins if nobody comes" />
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -91,39 +113,11 @@ export default function Lobby() {
         </View>
 
         <SectionLabel>{`PLAYERS ${seats.length}/${MAX_PLAYERS}`}</SectionLabel>
-        <View style={styles.seats}>
-          {Array.from({ length: MAX_PLAYERS }, (_, i) => {
-            const seat = seats[i];
-            return (
-              <View key={seat?.id ?? `empty-${i}`} style={[styles.seat, !seat && styles.seatEmpty]}>
-                {seat ? (
-                  <>
-                    <View style={[styles.avatar, { backgroundColor: seatColor(i) }]}>
-                      <Text
-                        style={[
-                          styles.initials,
-                          seatColor(i) === color.volt && { color: color.ink },
-                        ]}
-                      >
-                        {seat.name.slice(0, 2).toUpperCase()}
-                      </Text>
-                    </View>
-                    <Text style={styles.seatName}>
-                      {seat.name}
-                      {seat.id === snapshot.playerId ? ' (you)' : ''}
-                    </Text>
-                    {seat.isHost && <Text style={styles.badge}>HOST</Text>}
-                    {!seat.connected && <Text style={styles.offline}>offline</Text>}
-                  </>
-                ) : (
-                  <Text style={styles.waiting}>
-                    {isHost && fillWithBots ? 'Bot will join' : 'Waiting for a player…'}
-                  </Text>
-                )}
-              </View>
-            );
-          })}
-        </View>
+        <Seats
+          seats={seats}
+          you={snapshot.playerId}
+          emptyText={isHost && fillWithBots ? 'Bot will join' : 'Waiting for a player…'}
+        />
 
         {isHost ? (
           <View style={styles.settings}>
@@ -188,6 +182,52 @@ export default function Lobby() {
   );
 }
 
+/** Seats in table order, with dashed placeholders for the empty ones. */
+function Seats({ seats, you, emptyText }: { seats: SeatInfo[]; you: string; emptyText: string }) {
+  return (
+    <View style={styles.seats}>
+      {Array.from({ length: MAX_PLAYERS }, (_, i) => {
+        const seat = seats[i];
+        return (
+          <View key={seat?.id ?? `empty-${i}`} style={[styles.seat, !seat && styles.seatEmpty]}>
+            {seat ? (
+              <>
+                <View style={[styles.avatar, { backgroundColor: seatColor(i) }]}>
+                  <Text
+                    style={[styles.initials, seatColor(i) === color.volt && { color: color.ink }]}
+                  >
+                    {seat.name.slice(0, 2).toUpperCase()}
+                  </Text>
+                </View>
+                <Text style={styles.seatName}>
+                  {seat.name}
+                  {seat.id === you ? ' (you)' : ''}
+                </Text>
+                {seat.isHost && <Text style={styles.badge}>HOST</Text>}
+                {!seat.connected && <Text style={styles.offline}>offline</Text>}
+              </>
+            ) : (
+              <Text style={styles.waiting}>{emptyText}</Text>
+            )}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** "Starting in 14 s": quick-match tables start on their own. */
+function FillCountdown({ deadline }: { deadline: number | null }) {
+  const seconds = useSecondsLeft(deadline);
+  return (
+    <Text style={styles.countdown} accessibilityLiveRegion="polite">
+      {deadline === null || seconds <= 0
+        ? 'Starting…'
+        : `Starting in ${seconds} s. Bots fill the empty seats.`}
+    </Text>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.ink },
   flex: { flex: 1 },
@@ -196,6 +236,13 @@ const styles = StyleSheet.create({
   content: { padding: space.lg, gap: space.sm },
   back: { color: color.textMuted, fontFamily: font.ui, fontSize: 16, marginBottom: space.lg },
   title: { color: color.text, fontFamily: font.uiBold, fontSize: 28 },
+  countdown: {
+    color: color.textMuted,
+    fontFamily: font.ui,
+    fontSize: 16,
+    marginTop: space.xs,
+    marginBottom: space.lg,
+  },
   codeRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginBottom: space.lg },
   code: {
     flex: 1,

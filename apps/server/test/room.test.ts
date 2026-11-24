@@ -5,7 +5,10 @@ import {
   HealthResponse,
   isRoomCode,
   PROTOCOL_VERSION,
+  QUICK_FILL_SECONDS,
+  QUICK_ROOM_NAME,
   ROOM_NAME,
+  TURN_SECONDS,
   type ErrorMessage,
   type LobbyState,
   type StartMessage,
@@ -56,6 +59,24 @@ class Player {
   async join(code: string) {
     this.attach(await this.sdk.joinById(code, this.joinOptions()));
     await until(() => this.code !== '');
+  }
+
+  async quick() {
+    this.attach(await this.sdk.joinOrCreate(QUICK_ROOM_NAME, this.joinOptions()));
+    await until(() => this.code !== '' && this.lobby !== null);
+    return this.code;
+  }
+
+  /** Comes back with the token a killed app saved. */
+  async reconnect(token: string) {
+    this.attach(await this.sdk.reconnect(token));
+    await until(() => this.code !== '');
+  }
+
+  /** Like the app being killed: the connection drops and nothing retries. */
+  async kill() {
+    this.room.reconnection.enabled = false;
+    await this.room.leave(false);
   }
 
   private joinOptions() {
@@ -125,6 +146,8 @@ describe('Ochno server', () => {
   });
   afterEach(async () => {
     await server.cleanup();
+    OchnoRoom.turnMs = TURN_SECONDS * 1000;
+    OchnoRoom.quickFillMs = QUICK_FILL_SECONDS * 1000;
   });
 
   it('serves /health', async () => {
@@ -230,7 +253,144 @@ describe('Ochno server', () => {
     await until(() => omar.view !== undefined);
     await omar.room.leave();
 
-    await until(() => maya.lobby?.seats[1]?.isBot === true);
+    await until(() => maya.lobby?.seats[1]?.away === 'left');
     await until(() => roundOver(maya), 30_000);
+  });
+
+  it('draws and passes for a player who runs out of time, then lets a bot take over', async () => {
+    OchnoRoom.turnMs = 150;
+    const maya = new Player('Maya');
+    const omar = new Player('Omar');
+    const code = await maya.create();
+    await omar.join(code);
+    maya.room.send('start', START);
+    await until(() => maya.view !== undefined);
+    const first = maya.views.at(-1)!;
+    expect(first.clock).toMatchObject({ playerId: first.view.turnPlayerId, totalMs: 150 });
+
+    // Nobody plays: each times out twice, then bots play both seats.
+    await until(() => maya.lobby?.seats.every((s) => s.away === 'idle') === true);
+    const autoDraws = maya.views
+      .flatMap((m) => m.events)
+      .filter((e) => e.type === 'cardsDrawn' && e.reason === 'draw');
+    expect(autoDraws.length).toBeGreaterThanOrEqual(4);
+
+    maya.room.send('resume', {});
+    await until(() => maya.lobby?.seats[0]?.away === null);
+    expect(maya.lobby?.seats[1]?.away).toBe('idle');
+  });
+
+  it('covers a dropped player with a bot and gives the seat back when they reconnect', async () => {
+    OchnoRoom.turnMs = 150;
+    const maya = new Player('Maya');
+    const omar = new Player('Omar');
+    maya.autoplay = true;
+    const code = await maya.create();
+    await omar.join(code);
+    maya.room.send('start', START);
+    await until(() => omar.view !== undefined);
+
+    const token = omar.room.reconnectionToken;
+    await omar.kill();
+    await until(() => maya.lobby?.seats[1]?.connected === false);
+    // Omar's turn runs out while he is gone, so a bot plays for him.
+    await until(() => maya.lobby?.seats[1]?.away === 'offline');
+
+    const back = new Player('Omar');
+    await back.reconnect(token);
+    await until(() => maya.lobby?.seats[1]?.connected === true);
+    expect(maya.lobby?.seats[1]?.away).toBeNull();
+    await until(() => back.view !== undefined);
+    expect(back.view!.you).toBe(omar.id);
+    expect(back.view!.hand.length).toBeGreaterThan(0);
+  });
+
+  it('lets a player who left rejoin their seat with the table code', async () => {
+    const maya = new Player('Maya');
+    const omar = new Player('Omar');
+    const code = await maya.create();
+    await omar.join(code);
+    maya.room.send('start', START);
+    await until(() => omar.view !== undefined);
+    await omar.room.leave();
+    await until(() => maya.lobby?.seats[1]?.away === 'left');
+
+    const again = new Player('Omar');
+    await again.join(code);
+    await until(() => maya.lobby?.seats[1]?.away === null);
+    await until(() => again.view !== undefined);
+    expect(again.view!.you).toBe(omar.id);
+  });
+
+  it('quick match seats players together and fills the rest with bots', async () => {
+    OchnoRoom.quickFillMs = 400;
+    const maya = new Player('Maya');
+    const omar = new Player('Omar');
+    const code = await maya.quick();
+    expect(maya.lobby).toMatchObject({ mode: 'quick', status: 'lobby', hostId: '' });
+    expect(maya.lobby!.fillInMs).toBeGreaterThan(0);
+    expect(await omar.quick()).toBe(code);
+
+    maya.room.send('start', START);
+    await until(() => maya.errors.length === 1);
+    expect(maya.errors[0]!.code).toBe('notQuickMatch');
+
+    await until(() => maya.view !== undefined && omar.view !== undefined);
+    expect(maya.lobby?.seats.map((s) => s.isBot)).toEqual([false, false, true, true]);
+
+    // A started table is out of matchmaking.
+    const lin = new Player('Lin');
+    expect(await lin.quick()).not.toBe(code);
+  });
+
+  it('starts a rematch once everyone asks for one', async () => {
+    const maya = new Player('Maya');
+    const omar = new Player('Omar');
+    maya.autoplay = omar.autoplay = true;
+    const code = await maya.create();
+    await omar.join(code);
+    maya.room.send('start', { ...START, fillWithBots: true });
+    const room = server.getRoomById<OchnoRoom>(code);
+    await until(() => room.game !== null);
+    room.game!.rules.targetScore = 1; // the first round decides the match
+
+    await until(() => maya.view?.status === 'matchOver' && omar.view?.status === 'matchOver');
+    maya.room.send('rematch', {});
+    await until(() => maya.lobby?.rematchVotes.length === 1);
+    expect(maya.view!.status).toBe('matchOver');
+
+    // Omar had timed out and a bot plays for him: asking for a rematch takes his seat back.
+    room.seats[1]!.away = 'idle';
+    omar.room.send('rematch', {});
+    await until(() => maya.view?.status === 'playing' && maya.view.round === 1);
+    expect(room.seats[1]!.away).toBeNull();
+    expect(maya.view!.players.every((p) => p.score === 0)).toBe(true);
+    expect(maya.view!.rules.targetScore).toBe(500);
+  });
+
+  it('takes only the first catch when two players catch at once', async () => {
+    const maya = new Player('Maya');
+    const omar = new Player('Omar');
+    const lin = new Player('Lin');
+    const code = await maya.create();
+    await omar.join(code);
+    await lin.join(code);
+    maya.room.send('start', START);
+    await until(() => [maya, omar, lin].every((p) => p.view !== undefined));
+
+    // Maya is down to one card and forgot to call.
+    const game = server.getRoomById<OchnoRoom>(code).game!;
+    game.round.hands[maya.id] = game.round.hands[maya.id]!.slice(0, 1);
+    game.round.ochnoVulnerable = maya.id;
+
+    omar.room.send('catchOchno', { targetId: maya.id });
+    lin.room.send('catchOchno', { targetId: maya.id });
+    await until(() => omar.errors.length + lin.errors.length === 1);
+    await until(() => maya.views.some((m) => m.events.some((e) => e.type === 'ochnoCaught')));
+
+    const caught = maya.views.flatMap((m) => m.events).filter((e) => e.type === 'ochnoCaught');
+    expect(caught).toHaveLength(1);
+    expect([...omar.errors, ...lin.errors].map((e) => e.code)).toEqual(['cannotCatch']);
+    expect(maya.view!.hand).toHaveLength(3);
   });
 });

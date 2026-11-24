@@ -1,11 +1,15 @@
 import { createDeck, SUITS, type BotLevel } from '@ochno/engine';
-import { Link, router } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Link, router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Wordmark } from '@/components/Wordmark';
 import { color, font, radius, space, suitColor } from '@/design/tokens';
+import { useOnline } from '@/game/online';
+import { OnlineSession } from '@/game/onlineSession';
+import { clearActiveTable, loadActiveTable, type ActiveTable } from '@/net/activeTable';
+import { loadDisplayName } from '@/net/identity';
 import { getServerUrl } from '@/net/serverUrl';
 import { useServerHealth, type ServerStatus } from '@/net/useServerHealth';
 
@@ -28,6 +32,39 @@ const STATUS_COLOR: Record<ServerStatus['kind'], string> = {
 export default function HomeScreen() {
   const { status, retry } = useServerHealth();
   const [level, setLevel] = useState<BotLevel>('normal');
+  const [table, setTable] = useState<ActiveTable | null>(null);
+  const [rejoining, setRejoining] = useState(false);
+  const [rejoinError, setRejoinError] = useState<string | null>(null);
+
+  // An online table you were still at when the app closed.
+  useFocusEffect(
+    useCallback(() => {
+      if (useOnline.getState().session) return;
+      void loadActiveTable().then(setTable);
+    }, []),
+  );
+
+  async function rejoin(saved: ActiveTable) {
+    setRejoining(true);
+    setRejoinError(null);
+    try {
+      const session = await OnlineSession.rejoin(saved, (await loadDisplayName()) || 'Player');
+      useOnline.getState().set(session);
+      setTable(null);
+      router.push('/lobby');
+    } catch {
+      await clearActiveTable();
+      setTable(null);
+      setRejoinError('That table has ended.');
+    } finally {
+      setRejoining(false);
+    }
+  }
+
+  function forget() {
+    void clearActiveTable();
+    setTable(null);
+  }
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -42,6 +79,29 @@ export default function HomeScreen() {
       </View>
 
       <View style={styles.play}>
+        {table && (
+          <View style={styles.rejoin}>
+            <View style={styles.flex}>
+              <Text style={styles.rejoinTitle}>{`You're still at table ${table.code}`}</Text>
+              <Pressable onPress={forget} accessibilityRole="button" hitSlop={8}>
+                <Text style={styles.rejoinForget}>Leave it</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              onPress={() => void rejoin(table)}
+              disabled={rejoining}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.rejoinButton, pressed && styles.pressed]}
+            >
+              {rejoining ? (
+                <ActivityIndicator color={color.ink} />
+              ) : (
+                <Text style={styles.rejoinButtonText}>Rejoin</Text>
+              )}
+            </Pressable>
+          </View>
+        )}
+        {rejoinError && <Text style={styles.note}>{rejoinError}</Text>}
         <Pressable
           onPress={() => router.push('/play')}
           style={({ pressed }) => [styles.playButton, pressed && styles.pressed]}
@@ -49,6 +109,11 @@ export default function HomeScreen() {
         >
           <Text style={styles.playText}>Play online</Text>
         </Pressable>
+        {status.kind === 'outdated' && (
+          <Text style={styles.note}>
+            This version of Ochno is out of date. Update it to play online.
+          </Text>
+        )}
         <Pressable
           onPress={() => router.push({ pathname: '/game', params: { level } })}
           style={({ pressed }) => [styles.botsButton, pressed && styles.pressed]}
@@ -117,6 +182,30 @@ const styles = StyleSheet.create({
   },
   hero: { marginTop: space.xl * 2, gap: space.md },
   play: { gap: space.md },
+  flex: { flex: 1 },
+  rejoin: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.md,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: color.volt,
+    backgroundColor: color.surface,
+  },
+  rejoinTitle: { color: color.text, fontFamily: font.uiBold, fontSize: 16 },
+  rejoinForget: { color: color.textMuted, fontFamily: font.ui, fontSize: 14, marginTop: 2 },
+  rejoinButton: {
+    minWidth: 96,
+    height: 48,
+    borderRadius: radius.pill,
+    backgroundColor: color.volt,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space.md,
+  },
+  rejoinButtonText: { color: color.ink, fontFamily: font.uiBold, fontSize: 16 },
+  note: { color: color.volt, fontFamily: font.ui, fontSize: 14, textAlign: 'center' },
   playButton: {
     height: 64,
     borderRadius: 20,
