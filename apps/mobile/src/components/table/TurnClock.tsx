@@ -12,6 +12,7 @@ import Animated, {
 import Svg, { Circle } from 'react-native-svg';
 
 import { color, font, radius, space } from '@/design/tokens';
+import { giveFeedback } from '@/feel/sound';
 
 /** The clock turns Ember for the last few seconds. */
 export const CLOCK_WARNING_MS = 5000;
@@ -91,6 +92,15 @@ export function ClockBar(clock: ClockProps) {
   const progress = useClockProgress(clock);
   const seconds = useSecondsLeft(clock.deadline);
   const warning = seconds * 1000 <= CLOCK_WARNING_MS;
+  // A tick and a tap when your time is nearly up.
+  useEffect(() => {
+    if (warning && seconds > 0) {
+      giveFeedback({
+        sounds: ['tick'],
+        haptic: seconds * 1000 === CLOCK_WARNING_MS ? 'light' : null,
+      });
+    }
+  }, [warning, seconds]);
   const fillStyle = useAnimatedStyle(() => ({ width: `${progress.get() * 100}%` }));
   return (
     <View

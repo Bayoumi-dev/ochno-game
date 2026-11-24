@@ -1,6 +1,7 @@
 import type { BotLevel } from '@ochno/engine';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect } from 'react';
+import type { Emote } from '@ochno/protocol';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   BackHandler,
@@ -13,7 +14,11 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionBar } from '@/components/table/ActionBar';
+import { EmoteBubble } from '@/components/table/EmoteBubble';
+import { EmotePicker } from '@/components/table/EmotePicker';
+import { FlyLayer } from '@/components/table/FlyLayer';
 import { Hand } from '@/components/table/Hand';
+import { MenuSheet } from '@/components/table/MenuSheet';
 import { OpponentChip } from '@/components/table/OpponentChip';
 import { RoundOverSheet } from '@/components/table/RoundOverSheet';
 import { SuitPicker } from '@/components/table/SuitPicker';
@@ -21,6 +26,7 @@ import { TableCenter } from '@/components/table/TableCenter';
 import { TopBar } from '@/components/table/TopBar';
 import { ClockBar } from '@/components/table/TurnClock';
 import { color, font, radius, seatColor, space } from '@/design/tokens';
+import { EMOTE_TEXT } from '@/feel/emotes';
 import { OfflineGame } from '@/game/offlineGame';
 import { useOnline } from '@/game/online';
 import { useGame } from '@/game/store';
@@ -51,6 +57,9 @@ export default function GameScreen() {
   const connectionLost = useOnline((s) => online && Boolean(s.snapshot?.closed));
   const reconnecting = useOnline((s) => online && Boolean(s.snapshot?.reconnecting));
   const lobby = useOnline((s) => (online ? (s.snapshot?.lobby ?? null) : null));
+  const emotes = useOnline((s) => (online ? s.snapshot?.emotes : undefined));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   useEffect(() => {
     if (online) {
@@ -71,17 +80,16 @@ export default function GameScreen() {
 
   const goHome = useCallback(() => router.replace('/'), []);
 
-  const confirmLeave = useCallback(() => {
-    Alert.alert(
-      online ? 'Leave table?' : 'Leave game?',
-      online ? 'A bot will take your seat so the others can finish.' : 'This game will end.',
-      [
-        { text: 'Keep playing', style: 'cancel' },
-        { text: 'Leave', style: 'destructive', onPress: goHome },
-      ],
-    );
+  // Back opens the menu (sound, vibration, leave) instead of quitting the table.
+  const openMenu = useCallback(() => {
+    setMenuOpen(true);
     return true;
-  }, [online, goHome]);
+  }, []);
+
+  const pickEmote = (emote: Emote) => {
+    useOnline.getState().session?.sendEmote(emote);
+    setPickerOpen(false);
+  };
 
   useEffect(() => {
     if (connectionLost) {
@@ -92,14 +100,22 @@ export default function GameScreen() {
   }, [connectionLost, goHome]);
 
   useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', confirmLeave);
+    const sub = BackHandler.addEventListener('hardwareBackPress', openMenu);
     return () => sub.remove();
-  }, [confirmLeave]);
+  }, [openMenu]);
 
   const view = g.view;
   if (!view) return <View style={styles.screen} />;
 
   const me = view.players.find((p) => p.id === view.you);
+  // The card you just played is in the air, not in your hand.
+  const inAir = g.pending?.sent ? g.pending.card.id : null;
+  const hand = inAir ? view.hand.filter((c) => c.id !== inAir) : view.hand;
+  const emoteOf = (id: string) => {
+    const e = emotes?.[id];
+    return e ? { text: EMOTE_TEXT[e.emote], n: e.n } : null;
+  };
+  const myEmote = view.you ? emoteOf(view.you) : null;
   const seatOf = (id: string) => lobby?.seats.find((s) => s.id === id);
   const mySeat = view.you ? seatOf(view.you) : undefined;
   // While a bot plays for you, your controls wait until you tap "I'm back".
@@ -138,7 +154,12 @@ export default function GameScreen() {
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <TopBar round={view.round} points={me?.score ?? 0} onMenu={confirmLeave} />
+      <TopBar
+        round={view.round}
+        points={me?.score ?? 0}
+        onMenu={openMenu}
+        onEmote={online ? () => setPickerOpen(true) : undefined}
+      />
       {reconnecting && (
         <View style={styles.banner} accessibilityLiveRegion="polite">
           <Text style={styles.bannerText}>Connection lost · reconnecting…</Text>
@@ -169,6 +190,7 @@ export default function GameScreen() {
             clock={clockFor(p.id)}
             away={seatOf(p.id)?.away ?? null}
             connected={seatOf(p.id)?.connected ?? true}
+            emote={emoteOf(p.id)}
           />
         ))}
       </View>
@@ -183,9 +205,13 @@ export default function GameScreen() {
           hint={matchHint(view)}
           canDraw={yourTurn && !view.drawnCardId}
           onDraw={g.draw}
+          landDelay={g.landDelay}
         />
 
         <View style={styles.status}>
+          {myEmote && (
+            <EmoteBubble key={myEmote.n} text={myEmote.text} name="You" placement="center" />
+          )}
           <View style={styles.promptRow}>
             <View
               style={[
@@ -207,12 +233,14 @@ export default function GameScreen() {
       {myClock && yourTurn && <ClockBar deadline={myClock.deadline} totalMs={myClock.totalMs} />}
 
       <Hand
-        cards={view.hand}
+        cards={hand}
         width={width}
         cardWidth={handCardWidth}
         playableIds={view.playableCardIds}
         selectedId={g.selectedCardId}
         dimUnplayable={yourTurn}
+        enterDelays={g.enterDelays}
+        shake={g.shake}
         onPress={away ? noop : g.select}
       />
 
@@ -222,7 +250,7 @@ export default function GameScreen() {
         }
         canDraw={yourTurn}
         onDraw={view.drawnCardId ? g.pass : g.draw}
-        canPlay={yourTurn && g.selectedCardId !== null}
+        canPlay={yourTurn && g.selectedCardId !== null && !g.pending}
         onPlay={g.playSelected}
         ochnoLabel={catchTarget ? 'Catch!' : 'Ochno!'}
         canOchno={Boolean(catchTarget) || canCall}
@@ -249,6 +277,21 @@ export default function GameScreen() {
         rematch={rematch}
         onLeave={goHome}
       />
+
+      <FlyLayer />
+
+      <MenuSheet
+        visible={menuOpen}
+        online={online}
+        onResume={() => setMenuOpen(false)}
+        onLeave={() => {
+          setMenuOpen(false);
+          goHome();
+        }}
+      />
+      {online && (
+        <EmotePicker visible={pickerOpen} onPick={pickEmote} onClose={() => setPickerOpen(false)} />
+      )}
     </SafeAreaView>
   );
 }

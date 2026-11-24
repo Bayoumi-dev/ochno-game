@@ -1,9 +1,17 @@
 import type { Card as CardModel, Direction, Suit } from '@ochno/engine';
+import { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  FadeIn,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 
 import { Card } from '@/components/card';
-import { color, font, radius, space, suitColor } from '@/design/tokens';
+import { CARD_ASPECT, color, font, radius, space, suitColor } from '@/design/tokens';
+import { anchorRef } from '@/feel/flights';
 
 type Props = {
   size: number;
@@ -14,6 +22,8 @@ type Props = {
   hint: { lead: string; emphasis: string };
   canDraw: boolean;
   onDraw: () => void;
+  /** The new top card appears after this many ms, when its flight lands. */
+  landDelay: number;
 };
 
 /** The round table: direction arc, draw pile, discard pile and what to match. */
@@ -26,26 +36,45 @@ export function TableCenter({
   hint,
   canDraw,
   onDraw,
+  landDelay,
 }: Props) {
   const pileWidth = size * 0.235;
   const topWidth = size * 0.3;
   const r = size / 2;
   const arcR = r - size * 0.1;
 
+  // The arc's arrow points the way play goes; Reverse flips it over.
+  const flip = useSharedValue<number>(direction);
+  useEffect(() => {
+    flip.set(withTiming(direction, { duration: 350 }));
+  }, [direction, flip]);
+  const arcStyle = useAnimatedStyle(() => ({ transform: [{ scaleX: flip.get() }] }));
+  const end = { x: r + arcR * 0.82, y: r - arcR * 0.57 };
+  const tangent = { x: 0.57, y: 0.82 };
+  const normal = { x: 0.82, y: -0.57 };
+  const arrow = `M ${end.x + tangent.x * 7} ${end.y + tangent.y * 7} L ${end.x - tangent.x * 4 + normal.x * 6} ${end.y - tangent.y * 4 + normal.y * 6} L ${end.x - tangent.x * 4 - normal.x * 6} ${end.y - tangent.y * 4 - normal.y * 6} Z`;
+
   return (
     <View style={[styles.circle, { width: size, height: size, borderRadius: r }]}>
-      <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
-        <Path
-          d={`M ${r - arcR * 0.82} ${r - arcR * 0.57} A ${arcR} ${arcR} 0 0 1 ${r + arcR * 0.82} ${r - arcR * 0.57}`}
-          stroke="rgba(246, 245, 236, 0.22)"
-          strokeWidth={1.5}
-          strokeDasharray="4 6"
-          fill="none"
-        />
-      </Svg>
-      <Text style={[styles.direction, { top: size * 0.12 }]}>
+      <Animated.View style={[StyleSheet.absoluteFill, arcStyle]} pointerEvents="none">
+        <Svg width={size} height={size}>
+          <Path
+            d={`M ${r - arcR * 0.82} ${r - arcR * 0.57} A ${arcR} ${arcR} 0 0 1 ${end.x} ${end.y}`}
+            stroke="rgba(246, 245, 236, 0.22)"
+            strokeWidth={1.5}
+            strokeDasharray="4 6"
+            fill="none"
+          />
+          <Path d={arrow} fill="rgba(246, 245, 236, 0.4)" />
+        </Svg>
+      </Animated.View>
+      <Animated.Text
+        key={direction}
+        entering={FadeIn.duration(300)}
+        style={[styles.direction, { top: size * 0.12 }]}
+      >
         {direction === 1 ? 'CLOCKWISE' : 'COUNTER-CLOCKWISE'}
-      </Text>
+      </Animated.Text>
 
       <View style={[styles.piles, { top: size * 0.22 }]}>
         <Pressable
@@ -55,7 +84,7 @@ export function TableCenter({
           accessibilityLabel={`Draw pile, ${drawPileCount} cards left`}
           style={styles.drawPile}
         >
-          <View>
+          <View ref={anchorRef('draw')}>
             <View style={[styles.stacked, { top: 6, left: 6 }]}>
               <Card width={pileWidth} />
             </View>
@@ -68,24 +97,42 @@ export function TableCenter({
         </Pressable>
 
         <View style={{ width: topWidth * 1.25, height: topWidth * 1.4 * 1.1 }}>
+          <View
+            ref={anchorRef('discard')}
+            pointerEvents="none"
+            style={[
+              styles.discard,
+              {
+                left: topWidth * 0.12,
+                top: topWidth * 0.06,
+                width: topWidth,
+                height: topWidth * CARD_ASPECT,
+              },
+            ]}
+          />
           {discardHistory.map((card, i) => {
             const isTop = i === discardHistory.length - 1;
             const w = isTop ? topWidth : topWidth * 0.94;
             return (
-              <View
-                key={`${card.id}-${i}`}
+              <Animated.View
+                key={card.id}
+                // Fades in under the flying card just before it lands, so there's no gap.
+                entering={
+                  isTop ? FadeIn.delay(Math.max(0, landDelay - 60)).duration(60) : undefined
+                }
                 style={[
                   styles.discard,
                   {
                     left: isTop ? topWidth * 0.12 : topWidth * 0.08,
                     top: isTop ? topWidth * 0.06 : topWidth * 0.02,
-                    transform: [{ rotate: `${tilt(card.id, isTop)}deg` }],
                   },
                 ]}
                 importantForAccessibility={isTop ? 'yes' : 'no-hide-descendants'}
               >
-                <Card card={card} width={w} />
-              </View>
+                <View style={{ transform: [{ rotate: `${tilt(card.id, isTop)}deg` }] }}>
+                  <Card card={card} width={w} />
+                </View>
+              </Animated.View>
             );
           })}
         </View>

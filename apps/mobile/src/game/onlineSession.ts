@@ -1,9 +1,12 @@
 import { ColyseusSDK, type Room } from '@colyseus/sdk';
 import {
+  EMOTE_COOLDOWN_MS,
   PROTOCOL_VERSION,
   QUICK_ROOM_NAME,
   ROOM_NAME,
   ServerMessageType,
+  type Emote,
+  type EmoteMessage,
   type ErrorMessage,
   type LobbyState,
   type StartMessage,
@@ -11,6 +14,9 @@ import {
   type WelcomeMessage,
 } from '@ochno/protocol';
 
+import { EMOTE_SHOW_MS } from '@/feel/emotes';
+import { useSettings } from '@/feel/settings';
+import { playSound } from '@/feel/sound';
 import { clearActiveTable, saveActiveTable, type ActiveTable } from '@/net/activeTable';
 import { getAuthToken } from '@/net/identity';
 import { getServerUrl } from '@/net/serverUrl';
@@ -29,6 +35,8 @@ export type SessionSnapshot = {
   reconnecting: boolean;
   /** The connection ended (server closed the table or the network dropped for good). */
   closed: boolean;
+  /** Reactions on screen right now, by player; `n` tells repeats apart. */
+  emotes: Record<string, { emote: Emote; n: number }>;
 };
 
 /**
@@ -44,7 +52,10 @@ export class OnlineSession {
     error: null,
     reconnecting: false,
     closed: false,
+    emotes: {},
   };
+  private emoteCount = 0;
+  private lastEmoteAt = 0;
   private lastState: StateMessage | null = null;
   private lastStateAt = 0;
   private watchers = new Set<(s: SessionSnapshot) => void>();
@@ -67,6 +78,7 @@ export class OnlineSession {
       this.lastStateAt = Date.now();
       this.gameListener?.onUpdate(m);
     });
+    room.onMessage(ServerMessageType.emote, (m: EmoteMessage) => this.showEmote(m));
     room.onMessage(ServerMessageType.error, (m: ErrorMessage) => {
       if (this.gameListener) this.gameListener.onError(m);
       else this.update({ error: m.message });
@@ -142,6 +154,28 @@ export class OnlineSession {
   /** After the match: ask for another one with the same seats. */
   rematch() {
     this.room.send('rematch', {});
+  }
+
+  /** Sends a reaction. Returns false while the last one is cooling down. */
+  sendEmote(emote: Emote): boolean {
+    const now = Date.now();
+    if (now - this.lastEmoteAt < EMOTE_COOLDOWN_MS) return false;
+    this.lastEmoteAt = now;
+    this.room.send('emote', { emote });
+    return true;
+  }
+
+  private showEmote({ playerId, emote }: EmoteMessage) {
+    const mine = playerId === this.snapshot.playerId;
+    if (!mine && !useSettings.getState().emotes) return;
+    const n = ++this.emoteCount;
+    if (!mine) playSound('emote');
+    this.update({ emotes: { ...this.snapshot.emotes, [playerId]: { emote, n } } });
+    setTimeout(() => {
+      if (this.snapshot.emotes[playerId]?.n !== n) return;
+      const { [playerId]: _gone, ...rest } = this.snapshot.emotes;
+      this.update({ emotes: rest });
+    }, EMOTE_SHOW_MS);
   }
 
   /** Take your seat back from the bot that played while you were away. */

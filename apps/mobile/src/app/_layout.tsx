@@ -7,6 +7,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
 import { color } from '@/design/tokens';
+import { loadSettings } from '@/feel/settings';
+import { initSound } from '@/feel/sound';
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -17,6 +19,11 @@ export default function RootLayout() {
     SpaceGrotesk_700Bold,
   });
   const ready = loaded || error !== null;
+
+  useEffect(() => {
+    void loadSettings();
+    void initSound();
+  }, []);
 
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync();

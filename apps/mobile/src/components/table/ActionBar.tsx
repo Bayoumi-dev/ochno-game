@@ -1,4 +1,11 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { color, font, space } from '@/design/tokens';
 
@@ -32,14 +39,44 @@ export function ActionBar(p: Props) {
         textStyle={styles.darkText}
         grow
       />
+      <OchnoButton label={p.ochnoLabel} enabled={p.canOchno} onPress={p.onOchno} />
+    </View>
+  );
+}
+
+/** The big Volt button squashes and bounces back when you shout it. */
+function OchnoButton({
+  label,
+  enabled,
+  onPress,
+}: {
+  label: string;
+  enabled: boolean;
+  onPress: () => void;
+}) {
+  const scale = useSharedValue(1);
+  const style = useAnimatedStyle(() => ({
+    transform: [{ scaleX: 2 - scale.get() }, { scaleY: scale.get() }],
+  }));
+  const press = () => {
+    scale.set(
+      withSequence(
+        withTiming(0.82, { duration: 70 }),
+        withSpring(1, { damping: 6, stiffness: 260 }),
+      ),
+    );
+    onPress();
+  };
+  return (
+    <Animated.View style={style}>
       <Button
-        label={p.ochnoLabel}
-        enabled={p.canOchno}
-        onPress={p.onOchno}
+        label={label}
+        enabled={enabled}
+        onPress={press}
         style={styles.ochno}
         textStyle={styles.darkText}
       />
-    </View>
+    </Animated.View>
   );
 }
 

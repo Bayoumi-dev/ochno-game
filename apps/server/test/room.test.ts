@@ -9,6 +9,7 @@ import {
   QUICK_ROOM_NAME,
   ROOM_NAME,
   TURN_SECONDS,
+  type EmoteMessage,
   type ErrorMessage,
   type LobbyState,
   type StartMessage,
@@ -36,6 +37,7 @@ class Player {
   lobby: LobbyState | null = null;
   views: StateMessage[] = [];
   errors: ErrorMessage[] = [];
+  emotes: EmoteMessage[] = [];
   private random = createRandom(7);
   autoplay = false;
 
@@ -91,6 +93,7 @@ class Player {
     });
     room.onMessage('lobby', (m: LobbyState) => (this.lobby = m));
     room.onMessage('error', (m: ErrorMessage) => this.errors.push(m));
+    room.onMessage('emote', (m: EmoteMessage) => this.emotes.push(m));
     room.onMessage('state', (m: StateMessage) => {
       this.views.push(m);
       if (this.autoplay) this.move(m.view);
@@ -366,6 +369,26 @@ describe('Ochno server', () => {
     expect(room.seats[1]!.away).toBeNull();
     expect(maya.view!.players.every((p) => p.score === 0)).toBe(true);
     expect(maya.view!.rules.targetScore).toBe(500);
+  });
+
+  it('shares emotes with the table and drops ones sent too fast', async () => {
+    const maya = new Player('Maya');
+    const omar = new Player('Omar');
+    const code = await maya.create();
+    await omar.join(code);
+
+    maya.room.send('emote', { emote: 'gg' });
+    maya.room.send('emote', { emote: 'wow' }); // inside the cooldown
+    maya.room.send('emote', { emote: 'shout in caps' }); // not a preset
+    omar.room.send('emote', { emote: 'haha' });
+    await until(() => omar.emotes.length === 2);
+    await new Promise((r) => setTimeout(r, 100));
+
+    expect(omar.emotes).toEqual([
+      { playerId: maya.id, emote: 'gg' },
+      { playerId: omar.id, emote: 'haha' },
+    ]);
+    expect(maya.emotes).toHaveLength(2);
   });
 
   it('takes only the first catch when two players catch at once', async () => {

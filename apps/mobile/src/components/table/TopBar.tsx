@@ -7,16 +7,29 @@ export function TopBar({
   round,
   points,
   onMenu,
+  onEmote,
 }: {
   round: number;
   points: number;
   onMenu: () => void;
+  /** Online: opens the reactions. */
+  onEmote?: () => void;
 }) {
   return (
     <View style={styles.bar}>
       <Wordmark size={30} />
       <View style={styles.right}>
         <Text style={styles.meta}>{`Round ${round} · ${points} pts`}</Text>
+        {onEmote && (
+          <Pressable
+            onPress={onEmote}
+            accessibilityRole="button"
+            accessibilityLabel="React"
+            style={({ pressed }) => [styles.menu, pressed && styles.pressed]}
+          >
+            <Text style={styles.emote}>🙂</Text>
+          </Pressable>
+        )}
         <Pressable
           onPress={onMenu}
           accessibilityRole="button"
@@ -53,4 +66,5 @@ const styles = StyleSheet.create({
   },
   pressed: { opacity: 0.7 },
   line: { width: 18, height: 2, borderRadius: 1, backgroundColor: color.text },
+  emote: { fontSize: 20 },
 });

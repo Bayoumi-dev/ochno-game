@@ -13,6 +13,8 @@ import {
   type GameState,
 } from '@ochno/engine';
 import {
+  DEAL_PAUSE_MS,
+  EMOTE_COOLDOWN_MS,
   errorMessage,
   JoinOptions,
   LobbyMessages,
@@ -27,6 +29,7 @@ import {
   TURN_SECONDS,
   parseClientMessage,
   type AwayReason,
+  type EmoteMessage,
   type ErrorCode,
   type LobbyState,
   type StartMessage,
@@ -125,6 +128,8 @@ export class OchnoRoom extends Room {
   private fillTimer: Delayed | null = null;
   private fillAt: number | null = null;
   private starting = false;
+  /** When each player last reacted, for rate limiting. */
+  private lastEmoteAt = new Map<string, number>();
   private rematchVotes = new Set<string>();
 
   override async onCreate() {
@@ -136,6 +141,7 @@ export class OchnoRoom extends Room {
     this.onMessage('nextRound', (client) => this.handleNextRound(client));
     this.onMessage('rematch', (client) => this.handleRematch(client));
     this.onMessage('resume', (client) => this.handleResume(client));
+    this.onMessage('emote', (client, payload) => this.handleEmote(client, payload));
     for (const type of ['play', 'draw', 'pass', 'callOchno', 'catchOchno']) {
       this.onMessage(type, (client, payload) => this.handleMove(client, type, payload));
     }
@@ -344,6 +350,18 @@ export class OchnoRoom extends Room {
     if (playing.every((s) => this.rematchVotes.has(s.id))) this.startMatch();
   }
 
+  private handleEmote(client: Client, payload: unknown) {
+    const seat = this.seatOf(client);
+    const parsed = LobbyMessages.emote.safeParse(payload);
+    if (!seat || !parsed.success) return;
+    const now = Date.now();
+    // Too fast: dropped quietly; the app also greys the button out.
+    if (now - (this.lastEmoteAt.get(seat.id) ?? 0) < EMOTE_COOLDOWN_MS) return;
+    this.lastEmoteAt.set(seat.id, now);
+    const message: EmoteMessage = { playerId: seat.id, emote: parsed.data.emote };
+    this.broadcast(ServerMessageType.emote, message);
+  }
+
   private handleResume(client: Client) {
     const seat = this.seatOf(client);
     if (!seat || seat.away === null) return;
@@ -387,7 +405,8 @@ export class OchnoRoom extends Room {
   /** Starts the turn clock or the bot, then sends every connected player their own view. */
   private publish(events: GameEvent[]) {
     const newTurn = events.some((e) => e.type === 'turnStarted' || e.type === 'roundStarted');
-    this.scheduleTurn(newTurn);
+    const dealt = events.some((e) => e.type === 'roundStarted');
+    this.scheduleTurn(newTurn, dealt);
     for (const seat of this.seats) {
       const client = seat.sessionId ? this.clients.getById(seat.sessionId) : undefined;
       if (client) this.sendState(client, seat.id, events);
@@ -418,7 +437,7 @@ export class OchnoRoom extends Room {
    * The clock restarts on a new turn, and keeps running when the same turn goes on
    * (e.g. after drawing a playable card).
    */
-  private scheduleTurn(newTurn: boolean) {
+  private scheduleTurn(newTurn: boolean, dealt = false) {
     this.botTimer?.clear();
     this.botTimer = null;
     const game = this.game;
@@ -432,8 +451,8 @@ export class OchnoRoom extends Room {
     if (botPlays(seat)) {
       this.stopClock();
       const [min, max] = BOT_TURN_DELAY;
-      const delay = (min + this.random() * (max - min)) * OchnoRoom.botSpeed;
-      this.botTimer = this.clock.setTimeout(() => this.botAct(seat), delay);
+      const think = min + this.random() * (max - min) + (dealt ? DEAL_PAUSE_MS : 0);
+      this.botTimer = this.clock.setTimeout(() => this.botAct(seat), think * OchnoRoom.botSpeed);
     } else if (newTurn || this.turnOwner !== seat.id || this.turnDeadline === null) {
       this.stopClock();
       this.turnOwner = seat.id;

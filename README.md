@@ -63,6 +63,16 @@ $env:EXPO_PUBLIC_SERVER_URL = "http://localhost:2567"; pnpm --filter @ochno/mobi
 
 Then open the app in Expo Go with `exp://localhost:8081`. Physical phones on the same Wi-Fi don't need this.
 
+### Sound effects
+
+The sounds in `apps/mobile/assets/sounds/` are synthesized placeholders. To change one, edit its recipe and regenerate them all (needs Python with numpy):
+
+```powershell
+python apps/mobile/scripts/make-sounds.py
+```
+
+To use a sound designer's files instead, replace the `.wav` files with the same names. Players can turn sound, vibration and other players' reactions off in the table menu (the ☰ button or Android Back). Card animations follow Android's "Remove animations" setting.
+
 ### Native (development) builds on Windows
 
 `npx expo run:android` currently fails on this machine: the React Native C++ build creates paths longer than Windows' 260-character limit, and the Android SDK's CMake 3.22 ships Ninja 1.10, which can't use long paths. Expo Go covers everything up to M3. Before we need a development build, pick one fix:

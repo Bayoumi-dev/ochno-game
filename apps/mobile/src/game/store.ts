@@ -4,11 +4,23 @@ import { create } from 'zustand';
 
 import type { TurnClock } from '@ochno/protocol';
 
+import type { Shake } from '@/components/table/Hand';
+import { choreograph, FLIGHT_MS } from '@/feel/choreography';
+import { feedbackFor } from '@/feel/feedback';
+import { clearFlights, launch, launchFromHand, release } from '@/feel/flights';
+import { giveFeedback } from '@/feel/sound';
+
 import type { GameClient, Move } from './client';
 import { describeEvent } from './text';
 
 /** How many recently played cards to keep for the messy discard-pile look. */
 const DISCARD_HISTORY = 4;
+
+/**
+ * A card you played. It's claimed at once (so a fast second tap can't start another play),
+ * hidden from your hand once its flight is in the air, and sent with it.
+ */
+type PendingPlay = { card: Card; flightId: number | null; startedAt: number; sent: boolean };
 
 /** The turn clock on this phone's time: it runs out at `deadline` (Date.now() ms). */
 export type LocalClock = { playerId: string; deadline: number; totalMs: number };
@@ -33,6 +45,14 @@ type GameStore = {
   lastRoundPoints: number;
   /** Online only: whose turn clock is running and when it runs out. */
   clock: LocalClock | null;
+  /** Your card in the air (hidden from your hand meanwhile). */
+  pending: PendingPlay | null;
+  /** A refused card shaking back in your hand. */
+  shake: Shake | null;
+  /** When newly arrived hand cards appear, as their flights land. */
+  enterDelays: Record<string, number>;
+  /** When the new top card of the pile appears. */
+  landDelay: number;
 
   connect: (client: GameClient) => void;
   leave: () => void;
@@ -48,6 +68,37 @@ type GameStore = {
 
 export const useGame = create<GameStore>((set, get) => {
   const send = (move: Move) => get().client?.send(move);
+
+  /** Optimistic play: the card leaves your hand at once; the server confirms or refuses. */
+  const startPlay = async (card: Card, chosenSuit?: Suit) => {
+    if (get().pending) return;
+    const claim: PendingPlay = { card, flightId: null, startedAt: Date.now(), sent: false };
+    set({ pending: claim, selectedCardId: null, pendingWildId: null, error: null });
+    giveFeedback({ sounds: ['play'], haptic: 'light' });
+    // Measure the card while it's still in your hand, then hide it there.
+    const flightId = await launchFromHand(card);
+    if (get().pending !== claim) {
+      // The table was reset meanwhile.
+      if (flightId !== null) release(flightId);
+      return;
+    }
+    set({ pending: { ...claim, flightId, startedAt: Date.now(), sent: true } });
+    send(
+      chosenSuit
+        ? { type: 'play', cardId: card.id, chosenSuit }
+        : { type: 'play', cardId: card.id },
+    );
+  };
+
+  /** The server refused your card: it comes back and shakes. */
+  const refusePending = () => {
+    const pending = get().pending;
+    if (!pending?.sent) return;
+    if (pending.flightId !== null) release(pending.flightId);
+    const n = (get().shake?.n ?? 0) + 1;
+    set({ pending: null, shake: { cardId: pending.card.id, n } });
+    giveFeedback({ sounds: ['error'], haptic: 'error' });
+  };
 
   const onUpdate = (view: PlayerView, events: GameEvent[], clock: LocalClock | null) => {
     let history = get().discardHistory;
@@ -66,6 +117,20 @@ export const useGame = create<GameStore>((set, get) => {
     const announcement = said.length > 0 ? said.slice(-2).join(' ') : get().announcement;
     if (said.length > 0) AccessibilityInfo.announceForAccessibility(said.join(' '));
 
+    // Your optimistic play, confirmed: it no longer flies again or buzzes twice.
+    let pending = get().pending;
+    const flown = new Map<string, number>();
+    if (pending?.sent && !view.hand.some((c) => c.id === pending!.card.id)) {
+      const remaining = Math.max(0, FLIGHT_MS - (Date.now() - pending.startedAt));
+      flown.set(pending.card.id, remaining);
+      if (pending.flightId !== null) release(pending.flightId, remaining + 80);
+      pending = null;
+    }
+
+    const plan = choreograph(events, view, flown);
+    void launch(plan.flights);
+    giveFeedback(feedbackFor(events, view.you, new Set(flown.keys())));
+
     const selected = get().selectedCardId;
     set({
       view,
@@ -73,6 +138,9 @@ export const useGame = create<GameStore>((set, get) => {
       announcement,
       lastRoundPoints,
       clock,
+      pending,
+      enterDelays: plan.handDelays,
+      landDelay: plan.discardDelay,
       error: null,
       selectedCardId: selected && view.playableCardIds.includes(selected) ? selected : null,
       pendingWildId: view.turnPlayerId === view.you ? get().pendingWildId : null,
@@ -89,10 +157,19 @@ export const useGame = create<GameStore>((set, get) => {
     pendingWildId: null,
     lastRoundPoints: 0,
     clock: null,
+    pending: null,
+    shake: null,
+    enterDelays: {},
+    landDelay: 0,
 
     connect: (client) => {
       get().client?.dispose();
+      clearFlights();
       set({
+        pending: null,
+        shake: null,
+        enterDelays: {},
+        landDelay: 0,
         client,
         view: null,
         discardHistory: [],
@@ -105,13 +182,24 @@ export const useGame = create<GameStore>((set, get) => {
       });
       client.start({
         onUpdate: ({ view, events, clock }) => onUpdate(view, events, toLocal(clock)),
-        onError: (e) => set({ error: e.message }),
+        onError: (e) => {
+          refusePending();
+          set({ error: e.message });
+        },
       });
     },
 
     leave: () => {
       get().client?.dispose();
-      set({ client: null, view: null, selectedCardId: null, pendingWildId: null, clock: null });
+      clearFlights();
+      set({
+        client: null,
+        view: null,
+        selectedCardId: null,
+        pendingWildId: null,
+        clock: null,
+        pending: null,
+      });
     },
 
     select: (cardId) => {
@@ -134,15 +222,14 @@ export const useGame = create<GameStore>((set, get) => {
         set({ pendingWildId: card.id });
         return;
       }
-      set({ selectedCardId: null });
-      send({ type: 'play', cardId: card.id });
+      void startPlay(card);
     },
 
     chooseSuit: (suit) => {
-      const id = get().pendingWildId;
-      if (!id) return;
-      set({ pendingWildId: null, selectedCardId: null });
-      send({ type: 'play', cardId: id, chosenSuit: suit });
+      const { view, pendingWildId } = get();
+      const card = view?.hand.find((c) => c.id === pendingWildId);
+      if (!card) return;
+      void startPlay(card, suit);
     },
 
     cancelSuit: () => set({ pendingWildId: null }),

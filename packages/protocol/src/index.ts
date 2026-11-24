@@ -12,7 +12,7 @@ import { z } from 'zod';
  * Bump when a message shape changes incompatibly.
  * The server refuses clients on a different version and the app asks the player to update.
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** Name of the Colyseus room for private tables, joined by code. */
 export const ROOM_NAME = 'ochno';
@@ -23,6 +23,8 @@ export const QUICK_ROOM_NAME = 'ochno_quick';
 export const TURN_SECONDS = 20;
 /** Timeouts in a row before a bot takes over the seat until the player taps "I'm back". */
 export const TIMEOUTS_BEFORE_TAKEOVER = 2;
+/** After a deal, bots wait this much longer so everyone sees the cards go round. */
+export const DEAL_PAUSE_MS = 1800;
 /** Seconds a quick-match table waits for people before bots fill the empty seats. */
 export const QUICK_FILL_SECONDS = 20;
 
@@ -75,6 +77,20 @@ export const DEV_TOKEN_PREFIX = 'dev:';
 export const DevToken = z.string().regex(/^dev:[A-Za-z0-9_-]{8,64}$/);
 
 // ---------------------------------------------------------------------------
+// Emotes
+// ---------------------------------------------------------------------------
+
+/** Preset reactions. There's no free-text chat: nothing to moderate. */
+export const EMOTES = ['nice', 'gg', 'oops', 'hurry', 'wow', 'haha'] as const;
+export type Emote = (typeof EMOTES)[number];
+
+/** The server drops emotes sent faster than this, per player. */
+export const EMOTE_COOLDOWN_MS = 1500;
+
+/** Sent to everyone at the table when someone reacts. */
+export type EmoteMessage = { playerId: string; emote: Emote };
+
+// ---------------------------------------------------------------------------
 // Lobby
 // ---------------------------------------------------------------------------
 
@@ -93,6 +109,8 @@ export const LobbyMessages = {
   rematch: z.object({}),
   /** Take your seat back from the bot that played for you after you timed out. */
   resume: z.object({}),
+  /** A preset reaction, shown to everyone at the table. */
+  emote: z.object({ emote: z.enum(EMOTES) }),
 } as const;
 export type StartMessage = z.infer<typeof LobbyMessages.start>;
 
@@ -218,6 +236,8 @@ export const ServerMessageType = {
   state: 'state',
   /** A move was rejected. */
   error: 'error',
+  /** EmoteMessage: someone reacted. */
+  emote: 'emote',
 } as const;
 
 /** The running turn clock. Relative, so the phone's clock doesn't matter. */

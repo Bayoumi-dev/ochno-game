@@ -1,8 +1,22 @@
 import { cardLabel, type Card as CardModel } from '@ochno/engine';
+import { useEffect, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import Animated, {
+  FadeInDown,
+  LinearTransition,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { Card, cardMetrics } from '@/components/card';
 import { CARD_ASPECT, color } from '@/design/tokens';
+import { anchorRef } from '@/feel/flights';
+
+/** A card to shake because the server refused it; `n` restarts the shake. */
+export type Shake = { cardId: string; n: number };
 
 type Props = {
   cards: CardModel[];
@@ -12,11 +26,15 @@ type Props = {
   selectedId: string | null;
   /** Dim cards that can't be played (only meaningful on your turn). */
   dimUnplayable: boolean;
+  /** New cards appear after these delays (ms), as their flights land. */
+  enterDelays: Record<string, number>;
+  shake: Shake | null;
   onPress: (cardId: string) => void;
 };
 
 const MIN_SPACING = 30;
 const LIFT = 22;
+const MOVE = LinearTransition.duration(180);
 
 /** Your cards, fanned on a gentle arc. Scrolls sideways when the hand gets long. */
 export function Hand({
@@ -26,6 +44,8 @@ export function Hand({
   playableIds,
   selectedId,
   dimUnplayable,
+  enterDelays,
+  shake,
   onPress,
 }: Props) {
   const n = cards.length;
@@ -40,45 +60,79 @@ export function Hand({
   const radius = cardMetrics(cardWidth).outerRadius;
 
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      scrollEnabled={contentWidth > width}
-      style={{ height, flexGrow: 0 }}
-      contentContainerStyle={{ width: contentWidth, height }}
-    >
-      {cards.map((card, i) => {
-        const offset = i - (n - 1) / 2;
-        const playable = playableIds.includes(card.id);
-        const selected = card.id === selectedId;
-        const dim = dimUnplayable && !playable;
-        return (
-          <Pressable
-            key={card.id}
-            onPress={() => onPress(card.id)}
-            accessibilityRole="button"
-            accessibilityLabel={cardLabel(card)}
-            accessibilityHint={
-              playable ? (selected ? 'Tap again to play' : 'Tap to select') : undefined
-            }
-            accessibilityState={{ selected, disabled: dim }}
-            style={[
-              styles.card,
-              {
-                left: start + i * spacing,
-                top: LIFT + Math.abs(offset) ** 2 * 1.4 + (selected ? -LIFT : 0),
-                zIndex: i,
-                transform: [{ rotate: `${offset * maxAngle}deg` }],
-              },
-            ]}
-          >
-            <Card card={card} width={cardWidth} />
-            {dim && <View style={[styles.dim, { borderRadius: radius }]} pointerEvents="none" />}
-          </Pressable>
-        );
-      })}
-    </ScrollView>
+    <View ref={anchorRef('hand')} style={{ height }}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        scrollEnabled={contentWidth > width}
+        style={{ height, flexGrow: 0 }}
+        contentContainerStyle={{ width: contentWidth, height }}
+      >
+        {cards.map((card, i) => {
+          const offset = i - (n - 1) / 2;
+          const playable = playableIds.includes(card.id);
+          const selected = card.id === selectedId;
+          const dim = dimUnplayable && !playable;
+          const delay = enterDelays[card.id];
+          return (
+            <Animated.View
+              key={card.id}
+              entering={
+                delay === undefined ? undefined : FadeInDown.delay(Math.max(0, delay)).duration(200)
+              }
+              layout={MOVE}
+              style={[
+                styles.card,
+                {
+                  left: start + i * spacing,
+                  top: LIFT + Math.abs(offset) ** 2 * 1.4 + (selected ? -LIFT : 0),
+                  zIndex: i,
+                },
+              ]}
+            >
+              {/* The tilt lives on an inner view: layout animations own the outer transform. */}
+              <View style={{ transform: [{ rotate: `${offset * maxAngle}deg` }] }}>
+                <Shaker active={shake?.cardId === card.id ? shake.n : 0}>
+                  <Pressable
+                    ref={anchorRef(`card:${card.id}`)}
+                    onPress={() => onPress(card.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={cardLabel(card)}
+                    accessibilityHint={
+                      playable ? (selected ? 'Tap again to play' : 'Tap to select') : undefined
+                    }
+                    accessibilityState={{ selected, disabled: dim }}
+                  >
+                    <Card card={card} width={cardWidth} />
+                    {dim && (
+                      <View style={[styles.dim, { borderRadius: radius }]} pointerEvents="none" />
+                    )}
+                  </Pressable>
+                </Shaker>
+              </View>
+            </Animated.View>
+          );
+        })}
+      </ScrollView>
+    </View>
   );
+}
+
+/** Shakes its child sideways each time `active` changes to a new non-zero value. */
+function Shaker({ active, children }: { active: number; children: ReactNode }) {
+  const x = useSharedValue(0);
+  useEffect(() => {
+    if (!active) return;
+    x.set(
+      withSequence(
+        withTiming(-9, { duration: 45 }),
+        withRepeat(withTiming(9, { duration: 80 }), 4, true),
+        withTiming(0, { duration: 45 }),
+      ),
+    );
+  }, [active, x]);
+  const style = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
+  return <Animated.View style={style}>{children}</Animated.View>;
 }
 
 const styles = StyleSheet.create({

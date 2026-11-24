@@ -1,0 +1,76 @@
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { Button, ToggleRow } from '@/components/ui';
+import { color, font, space } from '@/design/tokens';
+import { useSettings } from '@/feel/settings';
+
+type Props = {
+  visible: boolean;
+  online: boolean;
+  onResume: () => void;
+  onLeave: () => void;
+};
+
+/** The table menu: sound, vibration, reactions, and leaving. */
+export function MenuSheet({ visible, online, onResume, onLeave }: Props) {
+  const settings = useSettings();
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={onResume}
+      statusBarTranslucent
+      navigationBarTranslucent
+    >
+      <Pressable style={styles.backdrop} onPress={onResume} accessibilityLabel="Close menu" />
+      <View style={styles.sheet}>
+        <Text style={styles.title} accessibilityRole="header">
+          Menu
+        </Text>
+        <ToggleRow
+          label="Sound"
+          value={settings.sound}
+          onChange={(sound) => settings.set({ sound })}
+        />
+        <ToggleRow
+          label="Vibration"
+          value={settings.haptics}
+          onChange={(haptics) => settings.set({ haptics })}
+        />
+        {online && (
+          <ToggleRow
+            label="Show reactions"
+            hint="Other players' emotes"
+            value={settings.emotes}
+            onChange={(emotes) => settings.set({ emotes })}
+          />
+        )}
+        <Button label="Back to the game" onPress={onResume} style={styles.resume} />
+        <Pressable onPress={onLeave} accessibilityRole="button" style={styles.leave}>
+          <Text style={styles.leaveText}>{online ? 'Leave table' : 'Leave game'}</Text>
+          <Text style={styles.leaveHint}>
+            {online ? 'A bot takes your seat so the others can finish.' : 'This game will end.'}
+          </Text>
+        </Pressable>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: 'rgba(8, 8, 12, 0.7)' },
+  sheet: {
+    backgroundColor: color.surface,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    padding: space.lg,
+    paddingBottom: space.xl + space.md,
+    gap: space.xs,
+  },
+  title: { color: color.text, fontFamily: font.uiBold, fontSize: 24, marginBottom: space.sm },
+  resume: { marginTop: space.md },
+  leave: { alignItems: 'center', paddingVertical: space.md, marginTop: space.xs },
+  leaveText: { color: color.ember, fontFamily: font.uiBold, fontSize: 16 },
+  leaveHint: { color: color.textMuted, fontFamily: font.ui, fontSize: 13, marginTop: 2 },
+});

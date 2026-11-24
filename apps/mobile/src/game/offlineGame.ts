@@ -11,7 +11,7 @@ import {
   type GameState,
   type Rules,
 } from '@ochno/engine';
-import { errorMessage } from '@ochno/protocol';
+import { DEAL_PAUSE_MS, errorMessage } from '@ochno/protocol';
 
 import type { GameClient, GameListener, Move } from './client';
 
@@ -105,11 +105,11 @@ export class OfflineGame implements GameClient {
       view: viewFor(this.state, HUMAN_ID),
       events: eventsFor(events, HUMAN_ID),
     });
-    this.schedule();
+    this.schedule(events.some((e) => e.type === 'roundStarted'));
   }
 
   /** After every change: queue the next bot turn and any bot catches. */
-  private schedule() {
+  private schedule(dealt = false) {
     if (this.turnTimer) clearTimeout(this.turnTimer);
     this.turnTimer = null;
     if (this.state.status !== 'playing') {
@@ -121,10 +121,9 @@ export class OfflineGame implements GameClient {
     const bot = this.bots.get(turnId);
     if (bot) {
       const [min, max] = TURN_DELAY;
-      this.turnTimer = setTimeout(
-        () => this.botTurn(bot),
-        (min + this.random() * (max - min)) * this.speed,
-      );
+      // After a deal, bots wait for the cards to go round.
+      const think = min + this.random() * (max - min) + (dealt ? DEAL_PAUSE_MS : 0);
+      this.turnTimer = setTimeout(() => this.botTurn(bot), think * this.speed);
     }
 
     // A new forgotten "Ochno!": each other bot gets one chance to notice it.
