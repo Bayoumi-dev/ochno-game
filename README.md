@@ -63,6 +63,12 @@ $env:EXPO_PUBLIC_SERVER_URL = "http://localhost:2567"; pnpm --filter @ochno/mobi
 
 Then open the app in Expo Go with `exp://localhost:8081`. Physical phones on the same Wi-Fi don't need this.
 
+### Accounts, stats and invites in development
+
+The game server keeps profiles, stats, match history, blocks and reports. Without `DATABASE_URL` it uses a local Postgres (PGlite) in `apps/server/.data/` with the Supabase migrations applied, so Profile and Settings work with no setup; delete that folder to start over. The app talks to it through the server's account API (`/me`, `/me/blocks`, `/reports`), with the same sign-in as joining a table. `supabase/README.md` covers the real Supabase project and Google sign-in.
+
+Invite links open Play online with the code filled in. In Expo Go they look like `exp://<host>:8081/--/join/ABC234`; in a real build, `ochno://join/ABC234`. Once the website exists, set `EXPO_PUBLIC_INVITE_URL=https://<domain>/join` so shared links are normal web links (Android App Links then need the domain's `assetlinks.json`).
+
 ### Sound effects
 
 The sounds in `apps/mobile/assets/sounds/` are synthesized placeholders. To change one, edit its recipe and regenerate them all (needs Python with numpy):
@@ -79,6 +85,24 @@ To use a sound designer's files instead, replace the `.wav` files with the same 
 
 - Build in the cloud with EAS (`npx eas-cli build --profile development --platform android`), or
 - Enable Windows long paths (admin: `LongPathsEnabled` = 1) **and** install a newer CMake (4.x, which ships Ninja 1.12+) from Android Studio's SDK Manager.
+
+### Accessibility and tablets
+
+Cards read as their name and suit plus "playable" or "not playable" on your turn, TalkBack announces each play and reads your remaining turn time at 10 and 5 seconds, and every button is at least 48 dp. Card faces keep their size when the system font is enlarged; the table's text grows up to 1.3×, and menus grow freely. On tablets and unfolded foldables (600 dp and wider) the cards get bigger, menus and sheets stay in a centered column, and in landscape the table shrinks to fit. Android 16 and later ignore our portrait lock on large screens, so landscape has to work.
+
+To try a tablet layout on the phone emulator:
+
+```powershell
+adb shell wm size 1600x2560; adb shell wm density 320
+```
+
+```powershell
+adb shell wm size reset; adb shell wm density reset
+```
+
+## Deploying
+
+Staging and production servers, release builds, error reporting and the load test are covered in [DEPLOY.md](DEPLOY.md).
 
 ## Checks
 

@@ -74,6 +74,37 @@ describe('OfflineGame', () => {
     game.dispose();
   });
 
+  it('runs a turn clock for you and draws for you when it runs out', () => {
+    const game = new OfflineGame({ bots: BOTS.slice(0, 1), seed: 9, turnMs: 20_000 });
+    const updates: GameUpdate[] = [];
+    const errors: string[] = [];
+    game.start({ onUpdate: (u) => updates.push(u), onError: (e) => errors.push(e.code) });
+    for (let i = 0; i < 100 && updates.at(-1)!.view.turnPlayerId !== HUMAN_ID; i++) {
+      vi.advanceTimersByTime(500);
+    }
+    const yours = updates.at(-1)!;
+    expect(yours.view.turnPlayerId).toBe(HUMAN_ID);
+    expect(yours.clock).toMatchObject({ playerId: HUMAN_ID, totalMs: 20_000 });
+
+    const count = updates.length;
+    vi.advanceTimersByTime(20_000);
+    const after = updates.slice(count);
+    expect(after.some((u) => u.events.some((e) => e.type === 'cardsDrawn'))).toBe(true);
+    expect(after.at(-1)!.view.turnPlayerId).not.toBe(HUMAN_ID);
+    expect(errors).toEqual([]);
+    game.dispose();
+  });
+
+  it('has no clock unless asked, and seats as many bots as given', () => {
+    const game = new OfflineGame({ bots: BOTS.slice(0, 2), seed: 4 });
+    const updates: GameUpdate[] = [];
+    game.start({ onUpdate: (u) => updates.push(u), onError: () => {} });
+    expect(updates[0]!.view.players).toHaveLength(3);
+    vi.advanceTimersByTime(10_000);
+    expect(updates.every((u) => !u.clock)).toBe(true);
+    game.dispose();
+  });
+
   it('stops bots when disposed', () => {
     const game = new OfflineGame({ bots: BOTS, seed: 11 });
     const updates: GameUpdate[] = [];

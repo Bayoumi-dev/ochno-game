@@ -1,0 +1,33 @@
+name: Deploy
+
+# Staging follows master; production is deployed by hand (Actions -> Deploy -> Run workflow).
+# Needs the FLY_API_TOKEN repository secret (fly tokens create deploy) and the
+# DEPLOY_ENABLED repository variable set to "true" once the Fly apps exist.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Where to deploy
+        type: choice
+        options: [staging, production]
+        default: staging
+
+concurrency:
+  group: deploy-${{ github.event.inputs.target || 'staging' }}
+
+jobs:
+  deploy:
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.target || 'staging' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - run: >
+          flyctl deploy --remote-only
+          --config fly.${{ github.event.inputs.target || 'staging' }}.toml
+          --build-arg RELEASE=${{ github.sha }}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

@@ -1,13 +1,19 @@
-import { MAX_PLAYERS, type SeatInfo, type StartMessage } from '@ochno/protocol';
+import type { SeatInfo, StartMessage } from '@ochno/protocol';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useSecondsLeft } from '@/components/table/TurnClock';
-import { Button, SectionLabel, ToggleRow } from '@/components/ui';
-import { color, font, radius, seatColor, space } from '@/design/tokens';
+import { Avatar } from '@/components/Avatar';
+import { OnlineRow } from '@/components/OnlineRow';
+import { PlayerSheet, type SheetPlayer } from '@/components/PlayerSheet';
+import { BackLink, Button, SectionLabel, ToggleRow } from '@/components/ui';
+import { CONTENT_MAX_WIDTH, color, font, radius, space } from '@/design/tokens';
+import { invitePlayer } from '@/game/invites';
 import { useOnline } from '@/game/online';
+import { usePresence } from '@/game/presence';
+import { inviteMessage } from '@/net/invite';
 
 const LEVELS = ['easy', 'normal', 'hard'] as const;
 
@@ -19,6 +25,10 @@ export default function Lobby() {
   const [botLevel, setBotLevel] = useState<StartMessage['botLevel']>('normal');
   const [stackDraws, setStackDraws] = useState(false);
   const [drawUntilPlayable, setDrawUntilPlayable] = useState(false);
+  const [sheetPlayer, setSheetPlayer] = useState<SheetPlayer | null>(null);
+  const online = usePresence((s) => s.online);
+  const sent = usePresence((s) => s.sent);
+  const [inviteError, setInviteError] = useState<string | null>(null);
 
   const lobby = snapshot?.lobby;
   const isHost = Boolean(lobby && snapshot && lobby.hostId === snapshot.playerId);
@@ -63,21 +73,26 @@ export default function Lobby() {
 
   const code = snapshot.code;
   const seats = lobby.seats;
+  // People already at this table aren't offered again.
+  const invitable = online.filter((p) => !seats.some((s) => s.id === p.id));
   const host = seats.find((s) => s.isHost);
 
   if (lobby.mode === 'quick') {
     return (
       <SafeAreaView style={styles.screen}>
         <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
-          <Pressable onPress={leave} accessibilityRole="button" hitSlop={12}>
-            <Text style={styles.back}>‹ Cancel</Text>
-          </Pressable>
+          <BackLink onPress={leave} label="Cancel" style={styles.back} />
           <Text style={styles.title} accessibilityRole="header">
             Finding players…
           </Text>
           <FillCountdown deadline={snapshot.fillDeadline} />
-          <SectionLabel>{`PLAYERS ${seats.length}/${MAX_PLAYERS}`}</SectionLabel>
-          <Seats seats={seats} you={snapshot.playerId} emptyText="Bot joins if nobody comes" />
+          <SectionLabel>{`PLAYERS ${seats.length}/${lobby.maxPlayers}`}</SectionLabel>
+          <Seats
+            seats={seats}
+            size={lobby.maxPlayers}
+            you={snapshot.playerId}
+            emptyText="Bot joins if nobody comes"
+          />
         </ScrollView>
       </SafeAreaView>
     );
@@ -86,9 +101,7 @@ export default function Lobby() {
   return (
     <SafeAreaView style={styles.screen}>
       <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
-        <Pressable onPress={leave} accessibilityRole="button" hitSlop={12}>
-          <Text style={styles.back}>‹ Leave table</Text>
-        </Pressable>
+        <BackLink onPress={leave} label="Leave table" style={styles.back} />
 
         <SectionLabel>TABLE CODE</SectionLabel>
         <View style={styles.codeRow}>
@@ -100,11 +113,7 @@ export default function Lobby() {
             {code || '······'}
           </Text>
           <Pressable
-            onPress={() =>
-              void Share.share({
-                message: `Join my Ochno table! Open the app, tap Play online and enter ${code}`,
-              })
-            }
+            onPress={() => void Share.share({ message: inviteMessage(code) })}
             accessibilityRole="button"
             style={({ pressed }) => [styles.share, pressed && styles.pressed]}
           >
@@ -112,12 +121,35 @@ export default function Lobby() {
           </Pressable>
         </View>
 
-        <SectionLabel>{`PLAYERS ${seats.length}/${MAX_PLAYERS}`}</SectionLabel>
+        <SectionLabel>{`PLAYERS ${seats.length}/${lobby.maxPlayers}`}</SectionLabel>
         <Seats
           seats={seats}
+          size={lobby.maxPlayers}
           you={snapshot.playerId}
           emptyText={isHost && fillWithBots ? 'Bot will join' : 'Waiting for a player…'}
+          onPressSeat={(s) => setSheetPlayer({ id: s.id, name: s.name })}
         />
+        <PlayerSheet player={sheetPlayer} tableCode={code} onClose={() => setSheetPlayer(null)} />
+
+        {seats.length < lobby.maxPlayers && invitable.length > 0 && (
+          <View style={styles.invites}>
+            <SectionLabel>INVITE PLAYERS ONLINE</SectionLabel>
+            {invitable.map((p) => (
+              <OnlineRow
+                key={p.id}
+                player={p}
+                sent={sent[p.id]}
+                onInvite={() => {
+                  setInviteError(null);
+                  invitePlayer(p.id, lobby.maxPlayers).catch((e: unknown) =>
+                    setInviteError(e instanceof Error ? e.message : 'Could not invite.'),
+                  );
+                }}
+              />
+            ))}
+            {inviteError && <Text style={styles.error}>{inviteError}</Text>}
+          </View>
+        )}
 
         {isHost ? (
           <View style={styles.settings}>
@@ -183,22 +215,39 @@ export default function Lobby() {
 }
 
 /** Seats in table order, with dashed placeholders for the empty ones. */
-function Seats({ seats, you, emptyText }: { seats: SeatInfo[]; you: string; emptyText: string }) {
+function Seats({
+  seats,
+  size,
+  you,
+  emptyText,
+  onPressSeat,
+}: {
+  seats: SeatInfo[];
+  size: number;
+  you: string;
+  emptyText: string;
+  /** Other people (not bots, not you): block or report. */
+  onPressSeat?: (seat: SeatInfo) => void;
+}) {
   return (
     <View style={styles.seats}>
-      {Array.from({ length: MAX_PLAYERS }, (_, i) => {
+      {Array.from({ length: size }, (_, i) => {
         const seat = seats[i];
         return (
-          <View key={seat?.id ?? `empty-${i}`} style={[styles.seat, !seat && styles.seatEmpty]}>
+          <Pressable
+            key={seat?.id ?? `empty-${i}`}
+            style={[styles.seat, !seat && styles.seatEmpty]}
+            disabled={!seat || seat.isBot || seat.id === you || !onPressSeat}
+            onPress={() => seat && onPressSeat?.(seat)}
+            accessibilityHint={
+              seat && !seat.isBot && seat.id !== you && onPressSeat
+                ? 'Block or report this player'
+                : undefined
+            }
+          >
             {seat ? (
               <>
-                <View style={[styles.avatar, { backgroundColor: seatColor(i) }]}>
-                  <Text
-                    style={[styles.initials, seatColor(i) === color.volt && { color: color.ink }]}
-                  >
-                    {seat.name.slice(0, 2).toUpperCase()}
-                  </Text>
-                </View>
+                <Avatar id={seat.id} name={seat.name} avatar={seat.avatar} size={36} />
                 <Text style={styles.seatName}>
                   {seat.name}
                   {seat.id === you ? ' (you)' : ''}
@@ -209,7 +258,7 @@ function Seats({ seats, you, emptyText }: { seats: SeatInfo[]; you: string; empt
             ) : (
               <Text style={styles.waiting}>{emptyText}</Text>
             )}
-          </View>
+          </Pressable>
         );
       })}
     </View>
@@ -230,11 +279,18 @@ function FillCountdown({ deadline }: { deadline: number | null }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.ink },
+  invites: { gap: space.sm },
   flex: { flex: 1 },
   center: { alignItems: 'center', justifyContent: 'center', padding: space.lg, gap: space.md },
   wide: { alignSelf: 'stretch' },
-  content: { padding: space.lg, gap: space.sm },
-  back: { color: color.textMuted, fontFamily: font.ui, fontSize: 16, marginBottom: space.lg },
+  content: {
+    padding: space.lg,
+    gap: space.sm,
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
+  },
+  back: { marginBottom: space.sm },
   title: { color: color.text, fontFamily: font.uiBold, fontSize: 28 },
   countdown: {
     color: color.textMuted,
@@ -275,14 +331,6 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     borderColor: '#2E2F38',
   },
-  avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  initials: { color: color.white, fontFamily: font.uiBold, fontSize: 13 },
   seatName: { flex: 1, color: color.text, fontFamily: font.uiBold, fontSize: 16 },
   badge: {
     color: color.ink,
@@ -301,7 +349,7 @@ const styles = StyleSheet.create({
   levels: { flexDirection: 'row', gap: space.sm, marginBottom: space.sm },
   level: {
     flex: 1,
-    height: 40,
+    height: 48,
     borderRadius: radius.pill,
     backgroundColor: color.surface,
     alignItems: 'center',

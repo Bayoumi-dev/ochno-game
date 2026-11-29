@@ -14,23 +14,31 @@ export function ActionIcon({
     <Svg width={size} height={size} viewBox="0 0 100 100">
       {kind === 'skip' ? (
         <>
-          <Circle cx={50} cy={50} r={34} stroke={color} strokeWidth={11} fill="none" />
-          <Line x1={27} y1={27} x2={73} y2={73} stroke={color} strokeWidth={11} />
+          <Circle cx={50} cy={50} r={33} stroke={color} strokeWidth={13} fill="none" />
+          <Line
+            x1={27}
+            y1={73}
+            x2={73}
+            y2={27}
+            stroke={color}
+            strokeWidth={13}
+            strokeLinecap="round"
+          />
         </>
       ) : (
         <>
           <Path
-            d="M16 37 H78 M62 22 L80 37 L62 52"
+            d="M20 40 H72 M58 25 L75 40 L58 55"
             stroke={color}
-            strokeWidth={11}
+            strokeWidth={12}
             strokeLinecap="round"
             strokeLinejoin="round"
             fill="none"
           />
           <Path
-            d="M84 65 H22 M38 50 L20 65 L38 80"
+            d="M80 62 H28 M42 47 L25 62 L42 77"
             stroke={color}
-            strokeWidth={11}
+            strokeWidth={12}
             strokeLinecap="round"
             strokeLinejoin="round"
             fill="none"

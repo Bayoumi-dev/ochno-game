@@ -1,102 +1,124 @@
 import type { Card as CardModel, Direction, Suit } from '@ochno/engine';
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
+  cancelAnimation,
   FadeIn,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
   withTiming,
+  ZoomIn,
 } from 'react-native-reanimated';
-import Svg, { Path } from 'react-native-svg';
 
-import { Card } from '@/components/card';
+import { Card, cardMetrics } from '@/components/card';
 import { CARD_ASPECT, color, font, radius, space, suitColor } from '@/design/tokens';
-import { anchorRef } from '@/feel/flights';
+import { anchorRef, motionReduced } from '@/feel/flights';
+
+/** The felt that fills the game screen, and what's drawn on it. */
+export const tableColor = {
+  /** Lit centre, mid tone and shadowed edges of the felt. */
+  feltLight: '#16805F',
+  felt: '#0F6A4E',
+  feltEdge: '#073A2B',
+  stitch: 'rgba(255,255,255,0.2)',
+  label: 'rgba(255,255,255,0.6)',
+} as const;
 
 type Props = {
-  size: number;
+  width: number;
+  height: number;
   direction: Direction;
   drawPileCount: number;
   discardHistory: CardModel[];
   currentSuit: Suit;
   hint: { lead: string; emphasis: string };
+  /** Drawing is a legal move for you right now: the pile takes taps. */
   canDraw: boolean;
+  /** You have nothing to play: the pile wiggles, outlined, with this label (e.g. "Tap to draw"). */
+  nudge: string | null;
   onDraw: () => void;
   /** The new top card appears after this many ms, when its flight lands. */
   landDelay: number;
 };
 
-/** The round table: direction arc, draw pile, discard pile and what to match. */
+/** The middle circle: play direction, draw pile, discard pile and what to match. */
 export function TableCenter({
-  size,
+  width,
+  height,
   direction,
   drawPileCount,
   discardHistory,
   currentSuit,
   hint,
   canDraw,
+  nudge,
   onDraw,
   landDelay,
 }: Props) {
-  const pileWidth = size * 0.235;
-  const topWidth = size * 0.3;
-  const r = size / 2;
-  const arcR = r - size * 0.1;
-
-  // The arc's arrow points the way play goes; Reverse flips it over.
-  const flip = useSharedValue<number>(direction);
-  useEffect(() => {
-    flip.set(withTiming(direction, { duration: 350 }));
-  }, [direction, flip]);
-  const arcStyle = useAnimatedStyle(() => ({ transform: [{ scaleX: flip.get() }] }));
-  const end = { x: r + arcR * 0.82, y: r - arcR * 0.57 };
-  const tangent = { x: 0.57, y: 0.82 };
-  const normal = { x: 0.82, y: -0.57 };
-  const arrow = `M ${end.x + tangent.x * 7} ${end.y + tangent.y * 7} L ${end.x - tangent.x * 4 + normal.x * 6} ${end.y - tangent.y * 4 + normal.y * 6} L ${end.x - tangent.x * 4 - normal.x * 6} ${end.y - tangent.y * 4 - normal.y * 6} Z`;
+  const base = Math.min(width, height);
+  // Inner margin, so nothing touches the circle's line.
+  const rim = Math.max(8, Math.round(base * 0.05));
+  const pileWidth = base * 0.25;
+  const topWidth = base * 0.27;
+  const round = Math.min(width, height) / 2;
+  const pileRadius = cardMetrics(pileWidth).outerRadius;
 
   return (
-    <View style={[styles.circle, { width: size, height: size, borderRadius: r }]}>
-      <Animated.View style={[StyleSheet.absoluteFill, arcStyle]} pointerEvents="none">
-        <Svg width={size} height={size}>
-          <Path
-            d={`M ${r - arcR * 0.82} ${r - arcR * 0.57} A ${arcR} ${arcR} 0 0 1 ${end.x} ${end.y}`}
-            stroke="rgba(246, 245, 236, 0.22)"
-            strokeWidth={1.5}
-            strokeDasharray="4 6"
-            fill="none"
-          />
-          <Path d={arrow} fill="rgba(246, 245, 236, 0.4)" />
-        </Svg>
-      </Animated.View>
+    <View style={[styles.table, { width, height, borderRadius: round, padding: rim }]}>
+      <View pointerEvents="none" style={[styles.stitch, { inset: 0, borderRadius: round }]} />
       <Animated.Text
         key={direction}
         entering={FadeIn.duration(300)}
-        style={[styles.direction, { top: size * 0.12 }]}
+        maxFontSizeMultiplier={1.3}
+        style={[styles.direction, { marginTop: height * 0.09 }]}
       >
-        {direction === 1 ? 'CLOCKWISE' : 'COUNTER-CLOCKWISE'}
+        {direction === 1 ? '↻ CLOCKWISE' : '↺ COUNTER-CLOCKWISE'}
       </Animated.Text>
 
-      <View style={[styles.piles, { top: size * 0.22 }]}>
-        <Pressable
-          onPress={onDraw}
-          disabled={!canDraw}
-          accessibilityRole="button"
-          accessibilityLabel={`Draw pile, ${drawPileCount} cards left`}
-          style={styles.drawPile}
-        >
-          <View ref={anchorRef('draw')}>
-            <View style={[styles.stacked, { top: 6, left: 6 }]}>
-              <Card width={pileWidth} />
-            </View>
-            <View style={[styles.stacked, { top: 3, left: 3 }]}>
-              <Card width={pileWidth} />
-            </View>
-            <Card width={pileWidth} />
-          </View>
-          <Text style={styles.left}>{`${drawPileCount} left`}</Text>
-        </Pressable>
+      <View style={styles.piles}>
+        <View style={styles.drawColumn}>
+          <Pressable
+            onPress={onDraw}
+            disabled={!canDraw}
+            accessibilityRole="button"
+            accessibilityLabel={`Draw pile, ${drawPileCount} cards left`}
+            accessibilityHint={canDraw ? (nudge ?? 'Tap to draw') : undefined}
+            accessibilityState={{ disabled: !canDraw }}
+            hitSlop={8}
+          >
+            <Wiggle on={Boolean(nudge)}>
+              {nudge && (
+                <View
+                  pointerEvents="none"
+                  style={[styles.outline, { borderRadius: pileRadius + 7 }]}
+                />
+              )}
+              <View ref={anchorRef('draw')}>
+                <View style={[styles.stacked, { top: 4, left: 4 }]}>
+                  <Card width={pileWidth} />
+                </View>
+                <View style={[styles.stacked, { top: 2, left: 2 }]}>
+                  <Card width={pileWidth} />
+                </View>
+                <Card width={pileWidth} />
+              </View>
+            </Wiggle>
+          </Pressable>
+          {nudge ? (
+            <Animated.View entering={ZoomIn.springify().damping(14)} style={styles.nudge}>
+              <Text maxFontSizeMultiplier={1.3} style={styles.nudgeText} numberOfLines={1}>
+                {nudge}
+              </Text>
+            </Animated.View>
+          ) : (
+            <Text maxFontSizeMultiplier={1.3} style={styles.left}>{`${drawPileCount} left`}</Text>
+          )}
+        </View>
 
-        <View style={{ width: topWidth * 1.25, height: topWidth * 1.4 * 1.1 }}>
+        <View style={{ width: topWidth * 1.25, height: topWidth * CARD_ASPECT * 1.12 }}>
           <View
             ref={anchorRef('discard')}
             pointerEvents="none"
@@ -138,15 +160,46 @@ export function TableCenter({
         </View>
       </View>
 
-      <View style={[styles.hint, { bottom: size * 0.075 }]}>
+      <View style={[styles.hint, { marginBottom: height * 0.11, maxWidth: width * 0.78 }]}>
         <View style={[styles.dot, { backgroundColor: suitColor[currentSuit] }]} />
-        <Text style={styles.hintText}>
+        <Text maxFontSizeMultiplier={1.3} style={styles.hintText} numberOfLines={2}>
           {`${hint.lead} `}
-          <Text style={styles.hintStrong}>{hint.emphasis}</Text>
+          <Text maxFontSizeMultiplier={1.3} style={styles.hintStrong}>
+            {hint.emphasis}
+          </Text>
         </Text>
       </View>
     </View>
   );
+}
+
+/** A gentle wiggle, every second or so, while `on`: "tap me". Still with reduced motion. */
+function Wiggle({ on, children }: { on: boolean; children: ReactNode }) {
+  const angle = useSharedValue(0);
+  useEffect(() => {
+    if (!on || motionReduced()) {
+      cancelAnimation(angle);
+      angle.set(withTiming(0, { duration: 120 }));
+      return;
+    }
+    const step = { duration: 85 };
+    angle.set(
+      withRepeat(
+        withSequence(
+          withTiming(-7, step),
+          withTiming(7, step),
+          withTiming(-5, step),
+          withTiming(5, step),
+          withTiming(0, step),
+          withDelay(650, withTiming(0, { duration: 0 })),
+        ),
+        -1,
+      ),
+    );
+    return () => cancelAnimation(angle);
+  }, [on, angle]);
+  const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${angle.get()}deg` }] }));
+  return <Animated.View style={style}>{children}</Animated.View>;
 }
 
 /** A stable little tilt per card so the discard pile looks hand-thrown. */
@@ -158,43 +211,60 @@ function tilt(id: string, isTop: boolean): number {
 }
 
 const styles = StyleSheet.create({
-  circle: {
+  table: {
     alignSelf: 'center',
-    backgroundColor: '#15161C',
-    borderWidth: 1,
-    borderColor: '#23242C',
     alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  stitch: {
+    position: 'absolute',
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: tableColor.stitch,
   },
   direction: {
-    position: 'absolute',
-    color: color.textMuted,
+    color: tableColor.label,
     fontFamily: font.uiBold,
-    fontSize: 12,
-    letterSpacing: 3,
+    fontSize: 11,
+    letterSpacing: 2,
   },
   piles: {
-    position: 'absolute',
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: space.lg,
+    gap: space.md,
   },
-  drawPile: { alignItems: 'center', marginTop: 12 },
+  drawColumn: { alignItems: 'center', marginTop: 8 },
   stacked: { position: 'absolute' },
-  left: { color: color.textMuted, fontFamily: font.ui, fontSize: 14, marginTop: space.sm + 4 },
+  outline: {
+    position: 'absolute',
+    left: -6,
+    top: -6,
+    right: -10,
+    bottom: -10,
+    borderWidth: 3,
+    borderColor: color.volt,
+    boxShadow: '0 0 0 5px rgba(255, 194, 26, 0.25)',
+  },
+  left: { color: tableColor.label, fontFamily: font.ui, fontSize: 12, marginTop: space.sm + 4 },
+  nudge: {
+    marginTop: space.sm + 2,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    backgroundColor: color.volt,
+  },
+  nudgeText: { color: color.ink, fontFamily: font.uiBold, fontSize: 12 },
   discard: { position: 'absolute' },
   hint: {
-    position: 'absolute',
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    paddingHorizontal: space.md,
-    paddingVertical: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: radius.pill,
     backgroundColor: color.ink,
-    borderWidth: 1,
-    borderColor: '#2A2B33',
   },
-  dot: { width: 14, height: 14, borderRadius: 7 },
-  hintText: { color: color.textMuted, fontFamily: font.ui, fontSize: 15 },
+  dot: { width: 11, height: 11, borderRadius: 6 },
+  hintText: { flexShrink: 1, color: color.textMuted, fontFamily: font.ui, fontSize: 13 },
   hintStrong: { color: color.text, fontFamily: font.uiBold },
 });

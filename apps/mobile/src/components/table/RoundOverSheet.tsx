@@ -1,7 +1,7 @@
 import type { PlayerView } from '@ochno/engine';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { color, font, radius, space } from '@/design/tokens';
+import { CONTENT_MAX_WIDTH, color, font, radius, space } from '@/design/tokens';
 
 export type RematchState = {
   onPress: () => void;
@@ -141,7 +141,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: space.lg,
   },
-  panel: { backgroundColor: color.surface, borderRadius: 28, padding: space.lg },
+  panel: {
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
+    backgroundColor: color.surface,
+    borderRadius: 28,
+    padding: space.lg,
+  },
   title: { color: color.text, fontFamily: font.uiBold, fontSize: 28, letterSpacing: -0.5 },
   points: { color: color.volt, fontFamily: font.uiBold, fontSize: 18, marginTop: 4 },
   scores: { marginTop: space.lg, gap: space.md },

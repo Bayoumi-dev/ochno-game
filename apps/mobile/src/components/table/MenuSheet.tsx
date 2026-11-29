@@ -1,7 +1,7 @@
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button, ToggleRow } from '@/components/ui';
-import { color, font, space } from '@/design/tokens';
+import { CONTENT_MAX_WIDTH, color, font, space } from '@/design/tokens';
 import { useSettings } from '@/feel/settings';
 
 type Props = {
@@ -61,6 +61,9 @@ export function MenuSheet({ visible, online, onResume, onLeave }: Props) {
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(8, 8, 12, 0.7)' },
   sheet: {
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
     backgroundColor: color.surface,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,

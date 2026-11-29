@@ -46,14 +46,23 @@ describe('auth', () => {
 
   it('accepts dev tokens only when allowed', async () => {
     const dev = createVerifier({ allowDevTokens: true });
-    await expect(dev('dev:abcdef1234')).resolves.toEqual({ userId: 'dev:abcdef1234', kind: 'dev' });
-    await expect(dev('dev:x')).rejects.toThrow();
+    const id = '3f1c2a9e-6b4d-4e8f-9a7b-1c2d3e4f5a6b';
+    await expect(dev(`dev:${id}`)).resolves.toEqual({ userId: id, kind: 'dev' });
+    await expect(dev('dev:not-a-uuid')).rejects.toThrow();
     const prod = createVerifier({ allowDevTokens: false });
-    await expect(prod('dev:abcdef1234')).rejects.toThrow(/not accepted/);
+    await expect(prod(`dev:${id}`)).rejects.toThrow(/not accepted/);
   });
 
-  it('never allows dev tokens in production', () => {
+  it('allows dev tokens in production only when staging opts in', () => {
     expect(authConfigFromEnv({ NODE_ENV: 'production' }).allowDevTokens).toBe(false);
+    // The development switch doesn't reach production.
+    expect(
+      authConfigFromEnv({ NODE_ENV: 'production', ALLOW_DEV_TOKENS: 'true' }).allowDevTokens,
+    ).toBe(false);
+    expect(
+      authConfigFromEnv({ NODE_ENV: 'production', ALLOW_DEV_TOKENS_IN_PRODUCTION: 'true' })
+        .allowDevTokens,
+    ).toBe(true);
     expect(authConfigFromEnv({ NODE_ENV: 'development' }).allowDevTokens).toBe(true);
     expect(authConfigFromEnv({ ALLOW_DEV_TOKENS: 'false' }).allowDevTokens).toBe(false);
   });

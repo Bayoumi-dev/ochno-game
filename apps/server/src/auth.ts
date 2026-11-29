@@ -1,4 +1,4 @@
-import { DevToken } from '@ochno/protocol';
+import { DEV_TOKEN_PREFIX, DevToken } from '@ochno/protocol';
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 
 export type Identity = { userId: string; kind: 'supabase' | 'dev' };
@@ -8,7 +8,7 @@ export type AuthConfig = {
   supabaseUrl?: string;
   /** Legacy HS256 projects only; new Supabase projects sign with asymmetric keys (JWKS). */
   supabaseJwtSecret?: string;
-  /** Accept "dev:<id>" tokens. Never in production. */
+  /** Accept "dev:<id>" tokens: in development, and on staging when it opts in. */
   allowDevTokens: boolean;
   /** Override the key set (tests). */
   keySet?: JWTVerifyGetKey;
@@ -19,7 +19,10 @@ export function authConfigFromEnv(env: NodeJS.ProcessEnv = process.env): AuthCon
   return {
     supabaseUrl: env.SUPABASE_URL?.replace(/\/$/, '') || undefined,
     supabaseJwtSecret: env.SUPABASE_JWT_SECRET || undefined,
-    allowDevTokens: !production && env.ALLOW_DEV_TOKENS !== 'false',
+    // Staging runs as production but may let test identities in (load tests, test builds).
+    allowDevTokens: production
+      ? env.ALLOW_DEV_TOKENS_IN_PRODUCTION === 'true'
+      : env.ALLOW_DEV_TOKENS !== 'false',
   };
 }
 
@@ -43,11 +46,12 @@ export function createVerifier(config: AuthConfig) {
   return async function verify(token: string | undefined): Promise<Identity> {
     if (!token) throw new AuthError('Missing token');
 
-    if (token.startsWith('dev:')) {
+    if (token.startsWith(DEV_TOKEN_PREFIX)) {
       if (!config.allowDevTokens || !DevToken.safeParse(token).success) {
         throw new AuthError('Development tokens are not accepted');
       }
-      return { userId: token, kind: 'dev' };
+      // The id is the UUID after "dev:", shaped like a Supabase account id.
+      return { userId: token.slice(DEV_TOKEN_PREFIX.length), kind: 'dev' };
     }
 
     if (!keys || !issuer) throw new AuthError('Supabase auth is not configured');

@@ -1,0 +1,11 @@
+**/node_modules
+**/.turbo
+**/.data
+**/.env
+**/.env*.local
+**/*.log
+.git
+.github
+apps/mobile
+!apps/mobile/package.json
+supabase

@@ -1,61 +1,35 @@
-import {
-  isRoomCode,
-  normalizeRoomCode,
-  QUICK_FILL_SECONDS,
-  ROOM_CODE_LENGTH,
-} from '@ochno/protocol';
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { isRoomCode, normalizeRoomCode, ROOM_CODE_LENGTH } from '@ochno/protocol';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Button, SectionLabel } from '@/components/ui';
-import { color, font, radius, space } from '@/design/tokens';
+import { BackLink, Button, SectionLabel } from '@/components/ui';
+import { CONTENT_MAX_WIDTH, color, font, radius, space } from '@/design/tokens';
 import { useOnline } from '@/game/online';
 import { describeJoinError, OnlineSession } from '@/game/onlineSession';
-import { loadDisplayName, saveDisplayName } from '@/net/identity';
+import { loadDisplayName } from '@/net/identity';
 
-type Kind = 'quick' | 'create' | 'join';
-
-/** Play online: pick a name, then quick match, create a table, or join one with its code. */
-export default function PlayOnline() {
-  const [name, setName] = useState('');
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState<Kind | null>(null);
+/** Join a friend's table with its code (typed, or from a shared invite link). */
+export default function JoinWithCode() {
+  const params = useLocalSearchParams<{ code?: string; invited?: string }>();
+  const invited = params.invited === '1' && Boolean(params.code);
+  const [code, setCode] = useState(params.code ?? '');
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void loadDisplayName().then(setName);
-  }, []);
-
-  const cleanName = name.trim();
   const cleanCode = normalizeRoomCode(code);
 
-  async function go(kind: Kind) {
-    setBusy(kind);
+  async function join() {
+    setBusy(true);
     setError(null);
     try {
-      await saveDisplayName(cleanName);
-      const session =
-        kind === 'quick'
-          ? await OnlineSession.quick(cleanName)
-          : kind === 'create'
-            ? await OnlineSession.create(cleanName)
-            : await OnlineSession.join(cleanCode, cleanName);
+      const session = await OnlineSession.join(cleanCode, await loadDisplayName());
       useOnline.getState().set(session);
       router.replace('/lobby');
     } catch (e) {
       setError(describeJoinError(e));
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   }
 
@@ -63,73 +37,34 @@ export default function PlayOnline() {
     <SafeAreaView style={styles.screen}>
       <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Pressable onPress={() => router.back()} accessibilityRole="button" hitSlop={12}>
-            <Text style={styles.back}>‹ Back</Text>
-          </Pressable>
+          <BackLink onPress={() => router.back()} />
           <Text style={styles.title} accessibilityRole="header">
-            Play online
+            Join a table
           </Text>
-
-          <SectionLabel>YOUR NAME</SectionLabel>
+          {invited && (
+            <Text style={styles.invite} accessibilityLiveRegion="polite">
+              {`You're invited to table ${params.code}. Tap Join table.`}
+            </Text>
+          )}
+          <SectionLabel>TABLE CODE</SectionLabel>
           <TextInput
-            value={name}
-            onChangeText={setName}
-            placeholder="What should others call you?"
+            value={code}
+            onChangeText={(t) => setCode(normalizeRoomCode(t).slice(0, ROOM_CODE_LENGTH))}
+            placeholder="ABC123"
             placeholderTextColor={color.textMuted}
-            maxLength={20}
-            autoCapitalize="words"
-            style={styles.input}
-            accessibilityLabel="Your name"
+            autoCapitalize="characters"
+            autoCorrect={false}
+            autoFocus={!invited}
+            style={[styles.input, styles.codeInput]}
+            accessibilityLabel="Table code"
           />
-
-          <View style={styles.block}>
-            <SectionLabel>QUICK MATCH</SectionLabel>
-            <Text style={styles.help}>
-              {`Play with whoever is online. Bots fill the empty seats after ${QUICK_FILL_SECONDS} seconds.`}
-            </Text>
-            <Button
-              label="Quick match"
-              variant="volt"
-              onPress={() => void go('quick')}
-              disabled={!cleanName || busy !== null}
-              busy={busy === 'quick'}
-            />
-          </View>
-
-          <View style={styles.block}>
-            <SectionLabel>PLAY WITH FRIENDS</SectionLabel>
-            <Text style={styles.help}>
-              You get a code to share. Empty seats can be filled with bots.
-            </Text>
-            <Button
-              label="Create table"
-              onPress={() => void go('create')}
-              disabled={!cleanName}
-              busy={busy === 'create'}
-            />
-          </View>
-
-          <View style={styles.block}>
-            <SectionLabel>JOIN WITH A CODE</SectionLabel>
-            <TextInput
-              value={code}
-              onChangeText={(t) => setCode(normalizeRoomCode(t).slice(0, ROOM_CODE_LENGTH))}
-              placeholder="ABC123"
-              placeholderTextColor={color.textMuted}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              style={[styles.input, styles.codeInput]}
-              accessibilityLabel="Table code"
-            />
-            <Button
-              label="Join table"
-              variant="secondary"
-              onPress={() => void go('join')}
-              disabled={!cleanName || !isRoomCode(cleanCode)}
-              busy={busy === 'join'}
-            />
-          </View>
-
+          <Button
+            label="Join table"
+            variant="volt"
+            onPress={() => void join()}
+            disabled={!isRoomCode(cleanCode)}
+            busy={busy}
+          />
           {error && (
             <Text style={styles.error} accessibilityLiveRegion="polite">
               {error}
@@ -144,8 +79,13 @@ export default function PlayOnline() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.ink },
   flex: { flex: 1 },
-  content: { padding: space.lg, gap: space.sm },
-  back: { color: color.textMuted, fontFamily: font.ui, fontSize: 16 },
+  content: {
+    padding: space.lg,
+    gap: space.sm,
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
+  },
   title: {
     color: color.text,
     fontFamily: font.uiBold,
@@ -164,7 +104,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
   },
   codeInput: { letterSpacing: 6, fontSize: 24, textAlign: 'center', marginBottom: space.sm },
-  block: { marginTop: space.xl },
-  help: { color: color.textMuted, fontFamily: font.ui, fontSize: 14, marginBottom: space.md },
   error: { color: color.ember, fontFamily: font.uiBold, fontSize: 15, marginTop: space.lg },
+  invite: {
+    color: color.ink,
+    backgroundColor: color.volt,
+    fontFamily: font.uiBold,
+    fontSize: 15,
+    padding: space.md,
+    borderRadius: radius.md,
+    overflow: 'hidden',
+    marginBottom: space.md,
+  },
 });

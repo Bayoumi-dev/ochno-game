@@ -11,3 +11,10 @@ coverage/
 # Supabase local
 supabase/.branches/
 supabase/.temp/
+
+# Game server development database (PGlite)
+apps/server/.data/
+
+# VPS deploy: generated on the server, holds secrets
+deploy/vps/server.env
+deploy/vps/.env

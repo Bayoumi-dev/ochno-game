@@ -13,7 +13,15 @@ import Svg from 'react-native-svg';
 
 import { Card } from '@/components/card';
 import { ShapePath } from '@/design/shapes';
-import { color, font, radius, space, suitColor, suitPalette } from '@/design/tokens';
+import {
+  CONTENT_MAX_WIDTH,
+  color,
+  font,
+  radius,
+  space,
+  suitColor,
+  suitPalette,
+} from '@/design/tokens';
 
 type Props = {
   card: CardModel | null;
@@ -87,6 +95,8 @@ function SuitPickerBody({
           {SUITS.map((s) => {
             const p = suitPalette[s];
             const selected = s === suit;
+            // White reads poorly on Volt's yellow tile, so text and shape go dark there.
+            const ink = s === 'volt' ? color.ink : p.glyph;
             return (
               <Pressable
                 key={s}
@@ -103,19 +113,19 @@ function SuitPickerBody({
                       cx={20}
                       cy={20}
                       size={SUIT_SHAPE[s] === 'diamond' ? 36 : 32}
-                      fill={s === 'moss' ? '#D9DCD8' : p.glyph}
+                      fill={ink}
                     />
                   </Svg>
                   <View style={styles.tileText}>
                     <Text
-                      style={[styles.tileName, { color: p.glyph }]}
+                      style={[styles.tileName, { color: ink }]}
                       numberOfLines={1}
                       adjustsFontSizeToFit
                     >
                       {suitName(s)}
                     </Text>
                     <Text
-                      style={[styles.tileCount, { color: p.glyph }]}
+                      style={[styles.tileCount, { color: ink }]}
                     >{`${counts[s]} in your\nhand`}</Text>
                   </View>
                 </View>
@@ -148,6 +158,9 @@ const styles = StyleSheet.create({
   cardArea: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   tilted: { transform: [{ rotate: '-8deg' }] },
   sheet: {
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
     backgroundColor: color.surface,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,

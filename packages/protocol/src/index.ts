@@ -12,12 +12,14 @@ import { z } from 'zod';
  * Bump when a message shape changes incompatibly.
  * The server refuses clients on a different version and the app asks the player to update.
  */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 /** Name of the Colyseus room for private tables, joined by code. */
 export const ROOM_NAME = 'ochno';
 /** Name of the Colyseus room for quick match: public tables that fill with bots. */
 export const QUICK_ROOM_NAME = 'ochno_quick';
+/** Name of the Colyseus room every app in the menu joins: who's online, and invites. */
+export const PRESENCE_ROOM_NAME = 'ochno_presence';
 
 /** Seconds a player has for each turn. On timeout the server draws and passes for them. */
 export const TURN_SECONDS = 20;
@@ -26,7 +28,17 @@ export const TIMEOUTS_BEFORE_TAKEOVER = 2;
 /** After a deal, bots wait this much longer so everyone sees the cards go round. */
 export const DEAL_PAUSE_MS = 1800;
 /** Seconds a quick-match table waits for people before bots fill the empty seats. */
-export const QUICK_FILL_SECONDS = 20;
+export const QUICK_FILL_SECONDS = 8;
+/** Seconds an invite stays open before it expires. */
+export const INVITE_SECONDS = 20;
+
+/** Profile pictures to choose from (the app draws them); players store the index. */
+export const AVATAR_COUNT = 8;
+export const AvatarId = z
+  .number()
+  .int()
+  .min(0)
+  .max(AVATAR_COUNT - 1);
 
 export const MAX_PLAYERS = 4;
 export const MIN_PLAYERS = 2;
@@ -40,17 +52,117 @@ export const HealthResponse = z.object({
   ok: z.literal(true),
   protocolVersion: z.number().int(),
   uptimeSeconds: z.number().nonnegative(),
+  /** Load on this server process, for monitoring and load tests. */
+  rooms: z.number().int().nonnegative().optional(),
+  players: z.number().int().nonnegative().optional(),
+  memoryMb: z.number().nonnegative().optional(),
+  /** How late timers ran over the last minute (p99, ms): high means the server is overloaded. */
+  eventLoopLagMs: z.number().nonnegative().optional(),
 });
 export type HealthResponse = z.infer<typeof HealthResponse>;
+
+// ---------------------------------------------------------------------------
+// Account API (HTTP, `Authorization: Bearer <token>`, same token as joining a table)
+// ---------------------------------------------------------------------------
+
+export const API = {
+  /** GET: your profile, stats, history and blocks. PUT: change your name. DELETE: delete your account. */
+  me: '/me',
+  /** POST: block a player. */
+  blocks: '/me/blocks',
+  /** DELETE: unblock a player. */
+  block: (playerId: string) => `/me/blocks/${encodeURIComponent(playerId)}`,
+  /** POST: report a player. */
+  reports: '/reports',
+  /** Web page: how to delete your account (Google Play asks for one). */
+  deleteAccountPage: '/account/delete',
+  /** Where the email-confirmation link lands after saving an account with email. */
+  emailConfirmedPage: '/account/confirmed',
+} as const;
+
+/** How many finished matches the history keeps. */
+export const HISTORY_LENGTH = 20;
+
+export const PlayerStats = z.object({
+  matchesPlayed: z.number().int(),
+  matchesWon: z.number().int(),
+  roundsPlayed: z.number().int(),
+  roundsWon: z.number().int(),
+  points: z.number().int(),
+  catches: z.number().int(),
+});
+export type PlayerStats = z.infer<typeof PlayerStats>;
+
+export const HistoryEntry = z.object({
+  matchId: z.string(),
+  endedAt: z.string(),
+  tableCode: z.string(),
+  won: z.boolean(),
+  placement: z.number().int(),
+  score: z.number().int(),
+  /** Everyone at the table, best first. `id` is null for bots. */
+  players: z.array(
+    z.object({ id: z.string().nullable(), name: z.string(), score: z.number().int() }),
+  ),
+});
+export type HistoryEntry = z.infer<typeof HistoryEntry>;
+
+export const BlockedPlayer = z.object({ id: z.string(), name: z.string(), blockedAt: z.string() });
+export type BlockedPlayer = z.infer<typeof BlockedPlayer>;
+
+export const MeResponse = z.object({
+  id: z.string(),
+  displayName: z.string().nullable(),
+  /** Profile picture index; null until the player picked or was given one. */
+  avatar: AvatarId.nullable(),
+  stats: PlayerStats,
+  history: z.array(HistoryEntry),
+  blocked: z.array(BlockedPlayer),
+});
+export type MeResponse = z.infer<typeof MeResponse>;
+
+export const UpdateMeRequest = z
+  .object({
+    displayName: z.string().trim().min(1).max(20).optional(),
+    avatar: AvatarId.optional(),
+  })
+  .refine((v) => v.displayName !== undefined || v.avatar !== undefined, 'Nothing to update');
+export type UpdateMeRequest = z.infer<typeof UpdateMeRequest>;
+
+/** Player ids are account ids (UUIDs); bots can't be blocked or reported. */
+const AccountId = z.uuid();
+
+export const BlockRequest = z.object({
+  playerId: AccountId,
+  name: z.string().trim().min(1).max(20),
+});
+export type BlockRequest = z.infer<typeof BlockRequest>;
+
+export const REPORT_REASONS = ['cheating', 'offensiveName', 'abusiveReactions', 'other'] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+
+export const ReportRequest = z.object({
+  playerId: AccountId,
+  name: z.string().trim().min(1).max(20),
+  tableCode: z.string().min(1).max(12),
+  reason: z.enum(REPORT_REASONS),
+});
+export type ReportRequest = z.infer<typeof ReportRequest>;
 
 // ---------------------------------------------------------------------------
 // Joining
 // ---------------------------------------------------------------------------
 
 /** Options a client sends when creating or joining a room. Identity comes from the auth token. */
+/** How many seats a table has. */
+export const TableSize = z.number().int().min(MIN_PLAYERS).max(MAX_PLAYERS);
+
 export const JoinOptions = z.object({
   protocolVersion: z.number().int(),
   displayName: z.string().trim().min(1).max(20),
+  /** Seats at the table, when creating one (and the size to match in quick match). */
+  players: TableSize.optional(),
+  avatar: AvatarId.optional(),
 });
 export type JoinOptions = z.infer<typeof JoinOptions>;
 
@@ -74,7 +186,13 @@ export function isRoomCode(code: string): boolean {
  * The server refuses these in production.
  */
 export const DEV_TOKEN_PREFIX = 'dev:';
-export const DevToken = z.string().regex(/^dev:[A-Za-z0-9_-]{8,64}$/);
+/** "dev:" followed by a UUID, which becomes the player's id. */
+export const DevToken = z
+  .string()
+  .regex(/^dev:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+/** Colyseus error code when a block stands between you and a table. */
+export const JOIN_BLOCKED = 4403;
 
 // ---------------------------------------------------------------------------
 // Emotes
@@ -121,6 +239,8 @@ export type SeatInfo = {
   /** Player id (the account id), stable across reconnects. */
   id: string;
   name: string;
+  /** Profile picture index (bots have one too); null for older apps. */
+  avatar: number | null;
   isHost: boolean;
   /** A real bot (not a person). */
   isBot: boolean;
@@ -289,3 +409,62 @@ const ERROR_TEXT: Record<ErrorCode, string> = {
 export function errorMessage(code: ErrorCode): ErrorMessage {
   return { code, message: ERROR_TEXT[code] };
 }
+
+// ---------------------------------------------------------------------------
+// Presence: who's online, and invites
+// ---------------------------------------------------------------------------
+
+/** What an online player is doing: in the menus (invitable) or at a table. */
+export type PresenceStatus = 'menu' | 'playing';
+
+export type OnlinePlayer = {
+  id: string;
+  name: string;
+  avatar: number | null;
+  status: PresenceStatus;
+};
+
+/** Presence messages a client may send. */
+export const PresenceMessages = {
+  /** You opened or left a table, or changed your name. */
+  status: z.object({
+    status: z.enum(['menu', 'playing']),
+    name: z.string().trim().min(1).max(20).optional(),
+    avatar: AvatarId.optional(),
+  }),
+  /** Invite someone to the private table you just created. */
+  invite: z.object({
+    to: z.string().min(1).max(64),
+    code: z.string().min(1).max(12),
+    players: TableSize,
+  }),
+  /** Answer an invite you got; accepting means joining the table by its code. */
+  reply: z.object({ inviteId: z.string().min(1).max(64), accept: z.boolean() }),
+} as const;
+
+export const PresenceServerMessage = {
+  /** OnlineList: everyone else online (minus anyone you blocked or who blocked you). */
+  online: 'online',
+  /** InviteMessage: someone invites you. */
+  invite: 'invite',
+  /** InviteUpdate: what happened to an invite you sent. */
+  inviteUpdate: 'inviteUpdate',
+  /** The invite you got was withdrawn or expired: { inviteId }. */
+  inviteGone: 'inviteGone',
+} as const;
+
+export type OnlineList = { players: OnlinePlayer[] };
+
+export type InviteMessage = {
+  inviteId: string;
+  from: { id: string; name: string; avatar: number | null };
+  code: string;
+  players: number;
+  /** Milliseconds until it expires. */
+  expiresInMs: number;
+};
+
+export type InviteUpdate = {
+  to: string;
+  status: 'sent' | 'accepted' | 'declined' | 'expired' | 'unavailable';
+};

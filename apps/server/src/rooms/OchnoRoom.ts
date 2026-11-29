@@ -16,6 +16,7 @@ import {
   DEAL_PAUSE_MS,
   EMOTE_COOLDOWN_MS,
   errorMessage,
+  JOIN_BLOCKED,
   JoinOptions,
   LobbyMessages,
   MAX_PLAYERS,
@@ -25,6 +26,7 @@ import {
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   ServerMessageType,
+  TableSize,
   TIMEOUTS_BEFORE_TAKEOVER,
   TURN_SECONDS,
   parseClientMessage,
@@ -46,9 +48,13 @@ import {
   type AuthContext,
   type Client,
   type Delayed,
+  type RoomException,
+  type RoomMethodName,
 } from 'colyseus';
 
 import { authConfigFromEnv, createVerifier, type Verifier } from '../auth';
+import { reportError } from '../monitoring';
+import { getStore, type MatchRecord } from '../store';
 
 /** Seconds a dropped player's seat is held for them to reconnect with the same session. */
 export const RECONNECT_SECONDS = 60;
@@ -56,7 +62,19 @@ export const RECONNECT_SECONDS = 60;
 const BOT_TURN_DELAY: [number, number] = [700, 1300];
 /** How long each bot level takes to notice a missed "Ochno!", in ms. */
 const BOT_CATCH_DELAY: Record<BotLevel, number> = { easy: 2600, normal: 1700, hard: 1100 };
-const BOT_NAMES = ['Maya', 'Omar', 'Lin', 'Ravi', 'Zoe', 'Kai'];
+/** Bots are the people in the app's profile pictures: name and picture index. */
+const BOTS: readonly [string, number][] = [
+  ['Karim', 0],
+  ['Omar', 1],
+  ['Layla', 2],
+  ['Sara', 3],
+  ['Yusuf', 4],
+  ['Adam', 5],
+  ['Mina', 6],
+  ['Nour', 7],
+];
+/** Messages one client may send per second before it's disconnected. */
+export const MAX_MESSAGES_PER_SECOND = 20;
 const QUICK_RULES: StartMessage['rules'] = { stackDraws: false, drawUntilPlayable: false };
 
 /** Development only: a lower winning score, to reach the end of a match quickly. */
@@ -69,6 +87,8 @@ export type Seat = {
   /** Player id: the account id for people, `bot:<n>` for bots. */
   id: string;
   name: string;
+  /** Profile picture index, null when the app didn't send one. */
+  avatar: number | null;
   /** Current Colyseus session, null when not connected. */
   sessionId: string | null;
   connected: boolean;
@@ -104,6 +124,8 @@ export class OchnoRoom extends Room {
   static reconnectSeconds = RECONNECT_SECONDS;
 
   override maxClients = MAX_PLAYERS;
+  /** A player taps a few times a second at most; a flood is a broken or hostile client. */
+  override maxMessagesPerSecond = MAX_MESSAGES_PER_SECOND;
 
   mode: TableMode = 'private';
   readonly seats: Seat[] = [];
@@ -131,9 +153,15 @@ export class OchnoRoom extends Room {
   /** When each player last reacted, for rate limiting. */
   private lastEmoteAt = new Map<string, number>();
   private rematchVotes = new Set<string>();
+  /** This match so far, for the stats: when it began and each player's round wins and catches. */
+  private matchStartedAt = new Date();
+  private tally = new Map<string, { roundsWon: number; catches: number }>();
 
-  override async onCreate() {
+  override async onCreate(options?: unknown) {
     this.mode = this.roomName === QUICK_ROOM_NAME ? 'quick' : 'private';
+    // The creator picks the table size; quick match only joins tables of the size you asked for.
+    const size = TableSize.safeParse((options as { players?: unknown } | undefined)?.players);
+    this.maxClients = size.success ? size.data : MAX_PLAYERS;
     this.roomId = await uniqueRoomCode();
     if (this.mode === 'private') await this.setPrivate(true);
 
@@ -170,8 +198,15 @@ export class OchnoRoom extends Room {
     const seat = this.seats.find((s) => s.id === userId);
     if (seat?.connected) throw new ServerError(409, "You're already at this table");
     if (this.game && !seat) throw new ServerError(403, 'This game has already started');
-    if (!this.game && !seat && this.seats.length >= MAX_PLAYERS) {
+    if (!this.game && !seat && this.seats.length >= this.maxClients) {
       throw new ServerError(403, 'This table is full');
+    }
+    // Nobody sits down with someone they blocked, or who blocked them.
+    if (!seat) {
+      const people = this.seats.filter((s) => !s.bot).map((s) => s.id);
+      if (await this.safely('block check', (store) => store.blockedWith(userId, people))) {
+        throw new ServerError(JOIN_BLOCKED, "You can't join this table");
+      }
     }
     return { ...parsed.data, userId };
   }
@@ -181,11 +216,13 @@ export class OchnoRoom extends Room {
     if (seat) {
       // Coming back to a seat (e.g. after the app restarted): take it back from the bot.
       Object.assign(seat, { sessionId: client.sessionId, connected: true, away: null });
+      if (auth.avatar !== undefined) seat.avatar = auth.avatar;
       this.timeouts.delete(seat.id);
     } else {
       seat = {
         id: auth.userId,
         name: auth.displayName,
+        avatar: auth.avatar ?? null,
         sessionId: client.sessionId,
         connected: true,
         bot: false,
@@ -197,6 +234,8 @@ export class OchnoRoom extends Room {
     if (this.mode === 'private') this.hostId ??= seat.id;
 
     this.log('join', seat);
+    const profile = { displayName: auth.displayName, avatar: auth.avatar };
+    void this.safely('profile', (store) => store.saveProfile(auth.userId, profile));
     this.sendWelcome(client, seat);
     this.broadcastLobby();
     if (this.game) this.publish([]);
@@ -247,6 +286,17 @@ export class OchnoRoom extends Room {
     this.broadcastLobby();
   }
 
+  /**
+   * A bug in a handler or timer: report it and keep the table going. (Without this, an
+   * error in a timer would stop the whole server.)
+   */
+  override onUncaughtException(error: RoomException, methodName: RoomMethodName) {
+    const cause = error.cause ?? error;
+    // Refusing a join (wrong version, full, blocked) is expected, not a bug.
+    if (cause instanceof ServerError) return;
+    reportError(cause, `room.${methodName}`, { room: this.roomId, mode: this.mode });
+  }
+
   override onDispose() {
     this.clearTimers();
     this.fillTimer?.clear();
@@ -273,7 +323,7 @@ export class OchnoRoom extends Room {
 
   /** Quick match: start when the table is full, or once the wait runs out. */
   private quickJoined() {
-    if (this.seats.length >= MAX_PLAYERS) {
+    if (this.seats.length >= this.maxClients) {
       void this.startQuick();
     } else if (!this.fillTimer) {
       this.fillAt = Date.now() + OchnoRoom.quickFillMs;
@@ -295,13 +345,26 @@ export class OchnoRoom extends Room {
   }
 
   private fillWithBots(level: BotLevel) {
-    const taken = new Set(this.seats.map((s) => s.name));
-    const names = BOT_NAMES.filter((n) => !taken.has(n));
-    while (this.seats.length < MAX_PLAYERS) {
+    // Bots avoid the names and pictures already at the table.
+    const takenNames = new Set(this.seats.map((s) => s.name));
+    const takenPictures = new Set(this.seats.map((s) => s.avatar));
+    const free = BOTS.filter(([name, pic]) => !takenNames.has(name) && !takenPictures.has(pic));
+    // Start at a random free bot so tables don't always get the same faces; fall back to bots
+    // whose picture is taken, then to numbered ones.
+    const start = Math.floor(this.random() * Math.max(1, free.length));
+    const order = [
+      ...free.slice(start),
+      ...free.slice(0, start),
+      ...BOTS.filter(([name]) => !takenNames.has(name) && !free.some(([f]) => f === name)),
+    ];
+    let next = 0;
+    while (this.seats.length < this.maxClients) {
       const n = this.seats.length;
+      const [name, avatar] = order[next++] ?? [`Bot ${n}`, n % BOTS.length];
       this.seats.push({
         id: `bot:${n}`,
-        name: names[n % names.length] ?? `Bot ${n}`,
+        name,
+        avatar,
         sessionId: null,
         connected: true,
         bot: true,
@@ -318,6 +381,8 @@ export class OchnoRoom extends Room {
       rules: DEV_TARGET_SCORE ? { ...this.rules, targetScore: DEV_TARGET_SCORE } : this.rules,
     });
     this.game = state;
+    this.matchStartedAt = new Date();
+    this.tally.clear();
     this.rematchVotes.clear();
     this.timeouts.clear();
     this.watchedVulnerable = null;
@@ -398,8 +463,60 @@ export class OchnoRoom extends Room {
       return false;
     }
     this.game = result.state;
+    this.count(result.events);
     this.publish(result.events);
     return true;
+  }
+
+  /** Keeps score of round wins and catches, and records the match when it's won. */
+  private count(events: GameEvent[]) {
+    const bump = (id: string, key: 'roundsWon' | 'catches') => {
+      const t = this.tally.get(id) ?? { roundsWon: 0, catches: 0 };
+      t[key]++;
+      this.tally.set(id, t);
+    };
+    for (const e of events) {
+      if (e.type === 'roundWon') bump(e.playerId, 'roundsWon');
+      if (e.type === 'ochnoCaught') bump(e.playerId, 'catches');
+      if (e.type === 'matchWon') void this.recordMatch();
+    }
+  }
+
+  private async recordMatch() {
+    const game = this.game;
+    if (!game) return;
+    const score = (id: string) => game.scores[id] ?? 0;
+    const record: MatchRecord = {
+      tableCode: this.roomId,
+      mode: this.mode,
+      rounds: game.round.number,
+      startedAt: this.matchStartedAt,
+      players: game.players.map((p, seat) => ({
+        seat,
+        playerId: this.seats[seat]?.bot ? null : p.id,
+        name: p.name,
+        score: score(p.id),
+        // Ties share a place.
+        placement: 1 + game.players.filter((o) => score(o.id) > score(p.id)).length,
+        won: p.id === game.matchWinner,
+        roundsWon: this.tally.get(p.id)?.roundsWon ?? 0,
+        catches: this.tally.get(p.id)?.catches ?? 0,
+      })),
+    };
+    await this.safely('record match', (store) => store.recordMatch(record));
+  }
+
+  /** Runs a store call; a database hiccup is logged and never breaks the table. */
+  private async safely<T>(
+    what: string,
+    run: (store: Awaited<ReturnType<typeof getStore>>) => Promise<T>,
+  ): Promise<T | undefined> {
+    try {
+      return await run(await getStore());
+    } catch (error) {
+      reportError(error, what, { room: this.roomId });
+      return undefined;
+    }
   }
 
   /** Starts the turn clock or the bot, then sends every connected player their own view. */
@@ -568,10 +685,11 @@ export class OchnoRoom extends Room {
       mode: this.mode,
       status: this.game ? 'playing' : 'lobby',
       hostId: this.hostId ?? '',
-      maxPlayers: MAX_PLAYERS,
+      maxPlayers: this.maxClients,
       seats: this.seats.map((s) => ({
         id: s.id,
         name: s.name,
+        avatar: s.avatar,
         isHost: s.id === this.hostId,
         isBot: s.bot,
         away: s.away,

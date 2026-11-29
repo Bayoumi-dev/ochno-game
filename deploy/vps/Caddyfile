@@ -1,0 +1,13 @@
+# HTTPS in front of the game server. Caddy proxies WebSockets as they are.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Test builds for testers to download on their phones: files in deploy/vps/downloads.
+	handle_path /downloads/* {
+		root * /srv/downloads
+		header Content-Type application/vnd.android.package-archive
+		file_server
+	}
+
+	reverse_proxy server:2567
+}

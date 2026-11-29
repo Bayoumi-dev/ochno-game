@@ -12,11 +12,40 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Card } from '@/components/card';
 import { color, font, radius, space } from '@/design/tokens';
+import { BackLink } from '@/components/ui';
 
 const GUTTER = space.md;
 const GAP = space.sm + 2;
 
-/** The cards exactly as laid out on page 1 of the design PDF. */
+/** The cards as laid out on the approved card sheet. */
+const SHEET: (CardModel | undefined)[] = [
+  { id: 's1', kind: 'number', suit: 'ember', value: 7 },
+  { id: 's2', kind: 'number', suit: 'tide', value: 5 },
+  { id: 's3', kind: 'skip', suit: 'moss' },
+  { id: 's4', kind: 'reverse', suit: 'volt' },
+  { id: 's5', kind: 'drawTwo', suit: 'tide' },
+  { id: 's6', kind: 'wild' },
+  { id: 's7', kind: 'wildDrawFour' },
+  undefined, // card back
+];
+
+/** A hand as it fans out on the table: only the left part of each card shows. */
+const HAND: CardModel[] = [
+  { id: 'h1', kind: 'number', suit: 'ember', value: 4 },
+  { id: 'h2', kind: 'number', suit: 'ember', value: 5 },
+  { id: 'h3', kind: 'number', suit: 'moss', value: 3 },
+  { id: 'h4', kind: 'number', suit: 'moss', value: 7 },
+  { id: 'h5', kind: 'skip', suit: 'moss' },
+  { id: 'h6', kind: 'number', suit: 'tide', value: 3 },
+  { id: 'h7', kind: 'reverse', suit: 'tide' },
+  { id: 'h8', kind: 'number', suit: 'tide', value: 6 },
+  { id: 'h9', kind: 'drawTwo', suit: 'volt' },
+  { id: 'h10', kind: 'number', suit: 'volt', value: 9 },
+  { id: 'h11', kind: 'wildDrawFour' },
+  { id: 'h12', kind: 'wild' },
+];
+
+/** Every number, cycling through the suits. */
 const NUMBERS: CardModel[] = ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as NumberValue[]).map((value) => ({
   id: `sheet-${value}`,
   kind: 'number',
@@ -50,9 +79,9 @@ const ALL_FACES: CardModel[] = (() => {
   });
 })();
 
-type View_ = 'sheet' | 'all' | 'sizes';
+type View_ = 'sheet' | 'all' | 'hand' | 'sizes';
 
-/** Development screen: compare the card components with the design PDF. */
+/** Development screen: compare the card components with the approved card sheet. */
 export default function CardGallery() {
   const { width } = useWindowDimensions();
   const [tab, setTab] = useState<View_>('sheet');
@@ -62,13 +91,11 @@ export default function CardGallery() {
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} accessibilityRole="button" hitSlop={12}>
-          <Text style={styles.back}>‹ Back</Text>
-        </Pressable>
+        <BackLink onPress={() => router.back()} />
         <Text style={styles.title}>Card gallery</Text>
       </View>
       <View style={styles.tabs}>
-        {(['sheet', 'all', 'sizes'] as const).map((t) => (
+        {(['sheet', 'all', 'hand', 'sizes'] as const).map((t) => (
           <Pressable
             key={t}
             onPress={() => setTab(t)}
@@ -77,7 +104,14 @@ export default function CardGallery() {
             accessibilityState={{ selected: tab === t }}
           >
             <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>
-              {{ sheet: 'Design sheet', all: `All ${ALL_FACES.length} faces`, sizes: 'Sizes' }[t]}
+              {
+                {
+                  sheet: 'Sheet',
+                  all: `All ${ALL_FACES.length}`,
+                  hand: 'Hand',
+                  sizes: 'Sizes',
+                }[t]
+              }
             </Text>
           </Pressable>
         ))}
@@ -86,6 +120,9 @@ export default function CardGallery() {
       <ScrollView contentContainerStyle={styles.content}>
         {tab === 'sheet' && (
           <>
+            <Section title="THE CARDS" subtitle="as on the card sheet">
+              <Grid cards={SHEET} width={cardWidth} />
+            </Section>
             <Section title="NUMBERS" subtitle="0–9 in every suit">
               <Grid cards={NUMBERS} width={cardWidth} />
             </Section>
@@ -111,6 +148,20 @@ export default function CardGallery() {
           <Section title="WILDS" subtitle="2 faces + back">
             <Grid cards={WILDS} width={cardWidth} />
           </Section>
+        )}
+
+        {tab === 'hand' && (
+          <>
+            <Section title="IN YOUR HAND" subtitle="30% of each card showing">
+              <Fan cards={HAND} width={92} spacing={30} />
+            </Section>
+            <Section title="ROOMY HAND" subtitle="fewer cards">
+              <Fan cards={HAND.slice(0, 5)} width={92} spacing={64} />
+            </Section>
+            <Section title="TABLET HAND" subtitle="124 dp cards">
+              <Fan cards={HAND} width={124} spacing={40} />
+            </Section>
+          </>
         )}
 
         {tab === 'sizes' && (
@@ -162,7 +213,22 @@ function Grid({ cards, width }: { cards: (CardModel | undefined)[]; width: numbe
   );
 }
 
+function Fan({ cards, width, spacing }: { cards: CardModel[]; width: number; spacing: number }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      <View style={{ width: width + spacing * (cards.length - 1), height: width * 1.4 + space.sm }}>
+        {cards.map((card, i) => (
+          <View key={card.id} style={[styles.fanCard, { left: i * spacing }]}>
+            <Card card={card} width={width} />
+          </View>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
 const styles = StyleSheet.create({
+  fanCard: { position: 'absolute', top: 0 },
   screen: { flex: 1, backgroundColor: color.ink },
   header: {
     flexDirection: 'row',
@@ -171,7 +237,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: GUTTER,
     paddingVertical: space.sm,
   },
-  back: { color: color.textMuted, fontFamily: font.ui, fontSize: 16 },
   title: { color: color.text, fontFamily: font.uiBold, fontSize: 20 },
   tabs: { flexDirection: 'row', gap: space.sm, paddingHorizontal: GUTTER, paddingBottom: space.sm },
   tab: {

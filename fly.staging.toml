@@ -1,0 +1,43 @@
+# Staging game server on Fly.io. Deploy from the repository root:
+#   fly deploy --config fly.staging.toml
+# Secrets (once): fly secrets set --config fly.staging.toml SUPABASE_URL=... DATABASE_URL=... \
+#   SUPABASE_SERVICE_ROLE_KEY=... SENTRY_DSN=...
+app = "ochno-staging"
+primary_region = "fra"
+# Players' games live in memory: give rooms time to finish their current step before a deploy
+# stops the machine. Players then rejoin the new one from the home screen.
+kill_signal = "SIGTERM"
+kill_timeout = "30s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  SENTRY_ENVIRONMENT = "staging"
+  # Staging accepts development identities too, so load tests and test builds can play.
+  ALLOW_DEV_TOKENS_IN_PRODUCTION = "true"
+
+[http_service]
+  internal_port = 2567
+  force_https = true
+  # Games are held in memory by one process: never stop it while people play.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 2000
+    hard_limit = 2500
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "15s"
+    method = "GET"
+    path = "/health"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

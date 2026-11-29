@@ -1,6 +1,6 @@
 import type { BotLevel } from '@ochno/engine';
 import { router, useLocalSearchParams } from 'expo-router';
-import type { Emote } from '@ochno/protocol';
+import { TURN_SECONDS, type Emote } from '@ochno/protocol';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
@@ -13,44 +13,70 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ActionBar } from '@/components/table/ActionBar';
-import { EmoteBubble } from '@/components/table/EmoteBubble';
+import { AVATARS } from '@/components/Avatar';
+import { PlayerSheet, type SheetPlayer } from '@/components/PlayerSheet';
 import { EmotePicker } from '@/components/table/EmotePicker';
+import { Felt } from '@/components/table/Felt';
 import { FlyLayer } from '@/components/table/FlyLayer';
 import { Hand } from '@/components/table/Hand';
 import { MenuSheet } from '@/components/table/MenuSheet';
-import { OpponentChip } from '@/components/table/OpponentChip';
 import { RoundOverSheet } from '@/components/table/RoundOverSheet';
 import { SuitPicker } from '@/components/table/SuitPicker';
-import { TableCenter } from '@/components/table/TableCenter';
+import { Table } from '@/components/table/Table';
+import { tableColor } from '@/components/table/TableCenter';
 import { TopBar } from '@/components/table/TopBar';
-import { ClockBar } from '@/components/table/TurnClock';
-import { color, font, radius, seatColor, space } from '@/design/tokens';
+import { color, font, LARGE_SCREEN_DP, radius, space } from '@/design/tokens';
+import { announce } from '@/feel/a11y';
 import { EMOTE_TEXT } from '@/feel/emotes';
 import { OfflineGame } from '@/game/offlineGame';
 import { useOnline } from '@/game/online';
 import { useGame } from '@/game/store';
 import { matchHint, opponentsInOrder, turnPrompt } from '@/game/text';
+import { loadAvatar } from '@/net/identity';
 
-const BOT_NAMES = ['Maya', 'Omar', 'Lin'];
 const noop = () => undefined;
 
-function newOfflineGame(level: BotLevel) {
+/** Offline bots are the people in the profile pictures, never the one you chose. */
+function newOfflineGame(level: BotLevel, seats: number, yourAvatar: number) {
+  const others = AVATARS.map((a, avatar) => ({ name: a.name, avatar })).filter(
+    (a) => a.avatar !== yourAvatar,
+  );
+  const start = Math.floor(Math.random() * others.length);
+  const picked = [...others.slice(start), ...others.slice(0, start)].slice(0, seats - 1);
   return new OfflineGame({
-    bots: BOT_NAMES.map((name) => ({ id: name.toLowerCase(), name, level })),
+    bots: picked.map(({ name }) => ({ id: name.toLowerCase(), name, level })),
+    turnMs: TURN_SECONDS * 1000,
   });
 }
 
+/** Offline bot ids are their lowercase names: find their picture by name. */
+function botAvatar(id: string): number | null {
+  const i = AVATARS.findIndex((a) => a.name.toLowerCase() === id);
+  return i === -1 ? null : i;
+}
+
+/** The `players` route param: 2, 3 or 4 seats, you included. */
+function seatCount(param: string | undefined): number {
+  const n = Number(param);
+  return Number.isInteger(n) && n >= 2 && n <= 4 ? n : 4;
+}
+
 /**
- * The table. Offline: you against three bots on this phone.
+ * The table. Offline: you against 1–3 bots on this phone (`players=2|3|4`, default 4).
  * Online (`mode=online`): the table you joined in the lobby, played through the server.
  */
 export default function GameScreen() {
-  const { level = 'normal', mode = 'offline' } = useLocalSearchParams<{
+  const {
+    level = 'normal',
+    mode = 'offline',
+    players,
+  } = useLocalSearchParams<{
     level?: BotLevel;
     mode?: 'offline' | 'online';
+    players?: '2' | '3' | '4';
   }>();
   const online = mode === 'online';
+  const seats = seatCount(players);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const g = useGame();
@@ -60,23 +86,34 @@ export default function GameScreen() {
   const emotes = useOnline((s) => (online ? s.snapshot?.emotes : undefined));
   const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [sheetPlayer, setSheetPlayer] = useState<SheetPlayer | null>(null);
+  const [middle, setMiddle] = useState<{ width: number; height: number } | null>(null);
+  const [yourAvatar, setYourAvatar] = useState<number | null>(null);
 
   useEffect(() => {
-    if (online) {
-      const session = useOnline.getState().session;
-      if (!session) {
-        router.replace('/');
-        return;
-      }
-      useGame.getState().connect(session.gameClient());
-      return () => {
-        useGame.getState().leave();
-        useOnline.getState().leave();
-      };
+    void loadAvatar().then(setYourAvatar);
+  }, []);
+
+  useEffect(() => {
+    if (!online) return;
+    const session = useOnline.getState().session;
+    if (!session) {
+      router.replace('/');
+      return;
     }
-    useGame.getState().connect(newOfflineGame(level));
+    useGame.getState().connect(session.gameClient());
+    return () => {
+      useGame.getState().leave();
+      useOnline.getState().leave();
+    };
+  }, [online]);
+
+  useEffect(() => {
+    // Offline, the bots are picked once your picture is known (a few ms after opening).
+    if (online || yourAvatar === null) return;
+    useGame.getState().connect(newOfflineGame(level, seats, yourAvatar));
     return () => useGame.getState().leave();
-  }, [level, online]);
+  }, [level, online, seats, yourAvatar]);
 
   const goHome = useCallback(() => router.replace('/'), []);
 
@@ -104,8 +141,23 @@ export default function GameScreen() {
     return () => sub.remove();
   }, [openMenu]);
 
+  // TalkBack reads out what just happened ("Omar played Draw Two. You draw 2.") and your turn.
+  const spoken = g.error ?? g.announcement;
+  useEffect(() => {
+    if (spoken) announce(spoken);
+  }, [spoken]);
+  const myTurnNow = g.view?.status === 'playing' && g.view.turnPlayerId === g.view.you;
+  useEffect(() => {
+    if (myTurnNow) announce('Your turn');
+  }, [myTurnNow]);
+
   const view = g.view;
-  if (!view) return <View style={styles.screen} />;
+  if (!view)
+    return (
+      <View style={styles.screen}>
+        <Felt />
+      </View>
+    );
 
   const me = view.players.find((p) => p.id === view.you);
   // The card you just played is in the air, not in your hand.
@@ -115,26 +167,27 @@ export default function GameScreen() {
     const e = emotes?.[id];
     return e ? { text: EMOTE_TEXT[e.emote], n: e.n } : null;
   };
-  const myEmote = view.you ? emoteOf(view.you) : null;
   const seatOf = (id: string) => lobby?.seats.find((s) => s.id === id);
   const mySeat = view.you ? seatOf(view.you) : undefined;
-  // While a bot plays for you, your controls wait until you tap "I'm back".
+  // While a bot plays for you, your cards wait until you tap "I'm back".
   const away = Boolean(mySeat?.away);
-  const yourTurn = view.status === 'playing' && view.turnPlayerId === view.you && !away;
+  const playing = view.status === 'playing';
+  const yourTurn = playing && view.turnPlayerId === view.you && !away;
   const opponents = opponentsInOrder(view);
   const catchTarget = view.players.find((p) => p.catchable && p.id !== view.you);
-  const canCall =
-    view.status === 'playing' && view.hand.length > 0 && view.hand.length <= 2 && !me?.calledOchno;
+  const canCall = playing && view.hand.length > 0 && view.hand.length <= 2 && !me?.calledOchno;
   const threat = opponents.reduce((a, b) => (b.cardCount < a.cardCount ? b : a), opponents[0]!);
   const prompt =
-    away && view.status === 'playing' && view.turnPlayerId === view.you
-      ? { strong: 'A bot', rest: ' is playing your turn' }
+    away && playing && view.turnPlayerId === view.you
+      ? { text: 'A bot is playing your turn', yours: false }
       : turnPrompt(view);
+  // Drawing is legal on your turn until it gives you a card you may play.
+  const canDraw = yourTurn && !view.drawnCardId && !g.pending;
+  const nothingToPlay = canDraw && view.playableCardIds.length === 0;
 
-  // Online extras: who's away, the turn clock and rematch votes.
+  // Online extras: who's away, the turn clocks and rematch votes.
   const clockFor = (id: string) =>
-    view.status === 'playing' && g.clock?.playerId === id && !seatOf(id)?.away ? g.clock : null;
-  const myClock = view.you ? clockFor(view.you) : null;
+    playing && g.clock?.playerId === id && !seatOf(id)?.away ? g.clock : null;
   const people = (lobby?.seats ?? []).filter((s) => !s.isBot && s.connected && !s.away);
   const votes = lobby?.rematchVotes ?? [];
   const rematch = online
@@ -148,12 +201,27 @@ export default function GameScreen() {
       }
     : undefined;
 
+  // A tap on a lit card plays it (a wild asks for its suit first); an unlit one says why not.
+  const playCard = (cardId: string) => {
+    const game = useGame.getState();
+    if (!yourTurn || game.pending) return;
+    if (game.selectedCardId !== cardId) game.select(cardId);
+    if (view.playableCardIds.includes(cardId)) useGame.getState().playSelected();
+  };
+
+  // Sizes. Phones: as designed. Tablets and foldables get bigger cards and seats. The table
+  // fits the space between the top bar and your hand, measured once laid out.
   const usableHeight = height - insets.top - insets.bottom;
-  const tableSize = Math.min(width - space.md * 2, usableHeight * 0.46);
-  const handCardWidth = Math.min(96, width * 0.235);
+  const large = Math.min(width, height) >= LARGE_SCREEN_DP;
+  const handCardWidth = Math.min(large ? 124 : 96, width * 0.235, usableHeight * 0.14);
+  const tableArea = middle ?? {
+    width,
+    height: Math.max(0, usableHeight - 64 - 48 - handCardWidth * 1.4 - 50),
+  };
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+      <Felt />
       <TopBar
         round={view.round}
         points={me?.score ?? 0}
@@ -162,99 +230,119 @@ export default function GameScreen() {
       />
       {reconnecting && (
         <View style={styles.banner} accessibilityLiveRegion="polite">
-          <Text style={styles.bannerText}>Connection lost · reconnecting…</Text>
+          <Text maxFontSizeMultiplier={1.3} style={styles.bannerText}>
+            Connection lost · reconnecting…
+          </Text>
         </View>
       )}
       {!reconnecting && away && (
         <View style={[styles.banner, styles.awayBanner]} accessibilityLiveRegion="polite">
-          <Text style={[styles.bannerText, styles.awayText]}>
+          <Text maxFontSizeMultiplier={1.3} style={[styles.bannerText, styles.awayText]}>
             You ran out of time. A bot is playing for you.
           </Text>
           <Pressable
             onPress={() => useOnline.getState().session?.resume()}
             accessibilityRole="button"
+            hitSlop={8}
             style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
           >
-            <Text style={styles.backText}>{"I'm back"}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.backText}>
+              {"I'm back"}
+            </Text>
           </Pressable>
         </View>
       )}
 
-      <View style={styles.chips}>
-        {opponents.map((p) => (
-          <OpponentChip
-            key={p.id}
-            player={p}
-            isTurn={view.status === 'playing' && view.turnPlayerId === p.id}
-            avatarColor={seatColor(view.players.findIndex((x) => x.id === p.id))}
-            clock={clockFor(p.id)}
-            away={seatOf(p.id)?.away ?? null}
-            connected={seatOf(p.id)?.connected ?? true}
-            emote={emoteOf(p.id)}
-          />
-        ))}
-      </View>
-
-      <View style={styles.middle}>
-        <TableCenter
-          size={tableSize}
-          direction={view.direction}
-          drawPileCount={view.drawPileCount}
-          discardHistory={g.discardHistory}
-          currentSuit={view.currentSuit}
-          hint={matchHint(view)}
-          canDraw={yourTurn && !view.drawnCardId}
-          onDraw={g.draw}
-          landDelay={g.landDelay}
+      <View
+        style={styles.middle}
+        onLayout={(e) => {
+          const { width: w, height: h } = e.nativeEvent.layout;
+          setMiddle({ width: Math.round(w), height: Math.round(h) });
+        }}
+      >
+        <Table
+          width={tableArea.width}
+          height={tableArea.height}
+          large={large}
+          opponents={opponents.map((p) => ({
+            id: p.id,
+            player: p,
+            avatar: online ? (seatOf(p.id)?.avatar ?? null) : botAvatar(p.id),
+            isTurn: playing && view.turnPlayerId === p.id,
+            clock: clockFor(p.id),
+            away: seatOf(p.id)?.away ?? null,
+            connected: seatOf(p.id)?.connected ?? true,
+            emote: emoteOf(p.id),
+            onPress:
+              online && seatOf(p.id) && !seatOf(p.id)!.isBot
+                ? () => setSheetPlayer({ id: p.id, name: p.name })
+                : undefined,
+          }))}
+          you={{
+            avatar: yourAvatar,
+            isTurn: playing && view.turnPlayerId === view.you,
+            clock: view.you ? clockFor(view.you) : null,
+            emote: view.you ? emoteOf(view.you) : null,
+            side:
+              yourTurn && view.drawnCardId
+                ? { label: 'Pass', a11y: 'Pass, keep the card you drew', onPress: g.pass }
+                : null,
+            shout: catchTarget
+              ? {
+                  label: 'Catch!',
+                  a11y: `Catch ${catchTarget.name}, who didn't call Ochno`,
+                  onPress: g.ochno,
+                }
+              : canCall
+                ? { label: 'Ochno!', a11y: 'Call Ochno', onPress: g.ochno }
+                : null,
+          }}
+          center={{
+            direction: view.direction,
+            drawPileCount: view.drawPileCount,
+            discardHistory: g.discardHistory,
+            currentSuit: view.currentSuit,
+            hint: matchHint(view),
+            canDraw,
+            nudge: nothingToPlay
+              ? view.pendingDraw > 0
+                ? `Draw ${view.pendingDraw}`
+                : 'Tap to draw'
+              : null,
+            onDraw: g.draw,
+            landDelay: g.landDelay,
+          }}
         />
-
-        <View style={styles.status}>
-          {myEmote && (
-            <EmoteBubble key={myEmote.n} text={myEmote.text} name="You" placement="center" />
-          )}
-          <View style={styles.promptRow}>
-            <View
-              style={[
-                styles.promptDot,
-                { backgroundColor: yourTurn ? color.volt : color.textMuted },
-              ]}
-            />
-            <Text style={styles.prompt}>
-              <Text style={styles.promptStrong}>{prompt.strong}</Text>
-              {prompt.rest}
-            </Text>
-          </View>
-          <Text style={[styles.announcement, g.error && styles.error]} numberOfLines={2}>
-            {g.error ?? g.announcement ?? ' '}
-          </Text>
-        </View>
       </View>
 
-      {myClock && yourTurn && <ClockBar deadline={myClock.deadline} totalMs={myClock.totalMs} />}
+      <View style={styles.status}>
+        <Text
+          maxFontSizeMultiplier={1.3}
+          style={[styles.prompt, prompt.yours && styles.promptYours]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {prompt.text}
+        </Text>
+        <Text
+          maxFontSizeMultiplier={1.3}
+          style={[styles.announcement, g.error && styles.error]}
+          numberOfLines={1}
+        >
+          {g.error ?? g.announcement ?? ' '}
+        </Text>
+      </View>
 
       <Hand
         cards={hand}
         width={width}
         cardWidth={handCardWidth}
         playableIds={view.playableCardIds}
-        selectedId={g.selectedCardId}
+        selectedId={g.pendingWildId}
         dimUnplayable={yourTurn}
         enterDelays={g.enterDelays}
         shake={g.shake}
-        onPress={away ? noop : g.select}
-      />
-
-      <ActionBar
-        drawLabel={
-          view.drawnCardId ? 'Pass' : view.pendingDraw > 0 ? `Draw ${view.pendingDraw}` : 'Draw'
-        }
-        canDraw={yourTurn}
-        onDraw={view.drawnCardId ? g.pass : g.draw}
-        canPlay={yourTurn && g.selectedCardId !== null && !g.pending}
-        onPlay={g.playSelected}
-        ochnoLabel={catchTarget ? 'Catch!' : 'Ochno!'}
-        canOchno={Boolean(catchTarget) || canCall}
-        onOchno={g.ochno}
+        onPress={away ? noop : playCard}
       />
 
       <SuitPicker
@@ -273,7 +361,9 @@ export default function GameScreen() {
         view={view}
         lastPoints={g.lastRoundPoints}
         onNextRound={g.nextRound}
-        onPlayAgain={online ? undefined : () => g.connect(newOfflineGame(level))}
+        onPlayAgain={
+          online ? undefined : () => g.connect(newOfflineGame(level, seats, yourAvatar ?? 0))
+        }
         rematch={rematch}
         onLeave={goHome}
       />
@@ -290,6 +380,13 @@ export default function GameScreen() {
         }}
       />
       {online && (
+        <PlayerSheet
+          player={sheetPlayer}
+          tableCode={lobby?.code ?? ''}
+          onClose={() => setSheetPlayer(null)}
+        />
+      )}
+      {online && (
         <EmotePicker visible={pickerOpen} onPick={pickEmote} onClose={() => setPickerOpen(false)} />
       )}
     </SafeAreaView>
@@ -297,21 +394,17 @@ export default function GameScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: color.ink, paddingBottom: space.sm },
-  chips: { flexDirection: 'row', gap: space.sm, paddingHorizontal: space.md, marginTop: space.xs },
-  middle: { flex: 1, justifyContent: 'center' },
-  status: { alignItems: 'center', marginTop: space.md, paddingHorizontal: space.md },
-  promptRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  promptDot: { width: 10, height: 10, borderRadius: 5 },
-  prompt: { color: color.textMuted, fontFamily: font.ui, fontSize: 16 },
-  promptStrong: { color: color.text, fontFamily: font.uiBold },
+  screen: { flex: 1, backgroundColor: tableColor.feltEdge, paddingBottom: space.sm },
+  middle: { flex: 1 },
+  status: { alignItems: 'center', marginTop: space.xs, paddingHorizontal: space.md },
+  prompt: { color: color.textMuted, fontFamily: font.uiBold, fontSize: 15 },
+  promptYours: { color: color.volt },
   announcement: {
     color: color.textMuted,
     fontFamily: font.ui,
-    fontSize: 13,
-    marginTop: 6,
+    fontSize: 12,
+    marginTop: 2,
     textAlign: 'center',
-    minHeight: 34,
   },
   error: { color: color.ember },
   banner: {

@@ -6,20 +6,25 @@ import Animated, {
   useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
+  withRepeat,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
-import { color, font, radius, space } from '@/design/tokens';
+import { color, font } from '@/design/tokens';
+import { announce, SPOKEN_CLOCK_SECONDS } from '@/feel/a11y';
+import { motionReduced } from '@/feel/flights';
 import { giveFeedback } from '@/feel/sound';
 
-/** The clock turns Ember for the last few seconds. */
-export const CLOCK_WARNING_MS = 5000;
+/** The ring turns Ember for the last quarter of the turn. */
+export const CLOCK_WARNING_SHARE = 0.25;
 
 export type ClockProps = { deadline: number; totalMs: number };
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const STROKE = 4;
+const TRACK = 'rgba(246, 245, 236, 0.14)';
 
 /**
  * Whole seconds until `deadline` (Date.now() ms). Re-renders once a second, on the
@@ -59,87 +64,125 @@ function useClockProgress({ deadline, totalMs }: ClockProps): SharedValue<number
   return progress;
 }
 
-/** A ring that empties around an avatar while that player's turn clock runs. */
-export function ClockRing({ size, ...clock }: ClockProps & { size: number }) {
+type RingProps = {
+  /** Outer size of the ring; the avatar sits centred inside it. */
+  size: number;
+  /** The running turn clock, or null for a turn without one (a bot thinking). */
+  clock: ClockProps | null;
+  /** Your own clock: ticks near the end and is read out to TalkBack. */
+  own?: boolean;
+};
+
+/**
+ * Marks whose turn it is, around their avatar. With a clock it empties over the turn,
+ * shows the seconds left and turns Ember for the last quarter; without one (bots) a short
+ * arc circles while they think.
+ */
+export function TurnRing({ size, clock, own = false }: RingProps) {
+  return clock ? <ClockRing size={size} clock={clock} own={own} /> : <ThinkingRing size={size} />;
+}
+
+function ClockRing({ size, clock, own }: { size: number; clock: ClockProps; own: boolean }) {
   const progress = useClockProgress(clock);
-  const warning = useSecondsLeft(clock.deadline) * 1000 <= CLOCK_WARNING_MS;
-  const stroke = 3;
-  const r = (size - stroke) / 2;
+  const seconds = useSecondsLeft(clock.deadline);
+  const warning = seconds * 1000 <= clock.totalMs * CLOCK_WARNING_SHARE;
+  const tint = warning ? color.ember : color.volt;
+  const r = (size - STROKE) / 2;
   const circumference = 2 * Math.PI * r;
   const animatedProps = useAnimatedProps(() => ({
     strokeDashoffset: circumference * (1 - progress.get()),
   }));
+
+  // A tick each second, and a tap as the ring turns Ember, when your time is nearly up.
+  const warnFrom = Math.floor((clock.totalMs * CLOCK_WARNING_SHARE) / 1000);
+  useEffect(() => {
+    if (own && warning && seconds > 0) {
+      giveFeedback({ sounds: ['tick'], haptic: seconds === warnFrom ? 'light' : null });
+    }
+  }, [own, warning, seconds, warnFrom]);
+  // TalkBack users can't watch the ring: read the time out.
+  useEffect(() => {
+    if (own && SPOKEN_CLOCK_SECONDS.includes(seconds)) announce(`${seconds} seconds left`);
+  }, [own, seconds]);
+
   return (
-    <Svg width={size} height={size} style={StyleSheet.absoluteFill} pointerEvents="none">
-      <AnimatedCircle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        stroke={warning ? color.ember : color.cream}
-        strokeWidth={stroke}
-        fill="none"
-        strokeLinecap="round"
-        strokeDasharray={`${circumference} ${circumference}`}
-        animatedProps={animatedProps}
-        transform={`rotate(-90 ${size / 2} ${size / 2})`}
-      />
-    </Svg>
+    <>
+      <Svg
+        width={size}
+        height={size}
+        style={[styles.ring, { width: size, height: size }]}
+        pointerEvents="none"
+      >
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke={TRACK} strokeWidth={STROKE} fill="none" />
+        <AnimatedCircle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          stroke={tint}
+          strokeWidth={STROKE}
+          fill="none"
+          strokeLinecap="round"
+          strokeDasharray={`${circumference} ${circumference}`}
+          animatedProps={animatedProps}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+        />
+      </Svg>
+      <View
+        pointerEvents="none"
+        style={[styles.badge, { backgroundColor: tint }]}
+        importantForAccessibility="no-hide-descendants"
+      >
+        <Text allowFontScaling={false} style={styles.badgeText}>
+          {seconds}
+        </Text>
+      </View>
+    </>
   );
 }
 
-/** Your own turn clock: a bar that empties, with the seconds left. */
-export function ClockBar(clock: ClockProps) {
-  const progress = useClockProgress(clock);
-  const seconds = useSecondsLeft(clock.deadline);
-  const warning = seconds * 1000 <= CLOCK_WARNING_MS;
-  // A tick and a tap when your time is nearly up.
+function ThinkingRing({ size }: { size: number }) {
+  const turn = useSharedValue(0);
   useEffect(() => {
-    if (warning && seconds > 0) {
-      giveFeedback({
-        sounds: ['tick'],
-        haptic: seconds * 1000 === CLOCK_WARNING_MS ? 'light' : null,
-      });
-    }
-  }, [warning, seconds]);
-  const fillStyle = useAnimatedStyle(() => ({ width: `${progress.get() * 100}%` }));
+    if (motionReduced()) return;
+    turn.set(withRepeat(withTiming(1, { duration: 1100, easing: Easing.linear }), -1, false));
+    return () => cancelAnimation(turn);
+  }, [turn]);
+  const spin = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.get() * 360}deg` }] }));
+  const r = (size - STROKE) / 2;
+  const circumference = 2 * Math.PI * r;
   return (
-    <View
-      style={styles.row}
-      accessible
-      accessibilityRole="progressbar"
-      accessibilityLabel={`${seconds} seconds left in your turn`}
-    >
-      <View style={styles.track}>
-        <Animated.View
-          style={[styles.fill, fillStyle, warning && { backgroundColor: color.ember }]}
+    <Animated.View pointerEvents="none" style={[styles.ring, { width: size, height: size }, spin]}>
+      <Svg width={size} height={size}>
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke={TRACK} strokeWidth={STROKE} fill="none" />
+        <Circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          stroke={color.volt}
+          strokeWidth={STROKE}
+          fill="none"
+          strokeLinecap="round"
+          strokeDasharray={`${circumference * 0.3} ${circumference}`}
         />
-      </View>
-      <Text style={[styles.seconds, warning && { color: color.ember }]}>{`${seconds}s`}</Text>
-    </View>
+      </Svg>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
+  ring: { position: 'absolute', left: 0, top: 0 },
+  badge: {
+    position: 'absolute',
+    left: -4,
+    top: -4,
+    minWidth: 26,
+    height: 22,
+    paddingHorizontal: 4,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: color.ink,
     alignItems: 'center',
-    gap: space.sm,
-    paddingHorizontal: space.md,
-    marginBottom: space.xs,
+    justifyContent: 'center',
   },
-  track: {
-    flex: 1,
-    height: 6,
-    borderRadius: radius.pill,
-    backgroundColor: color.surfaceRaised,
-    overflow: 'hidden',
-  },
-  fill: { height: 6, borderRadius: radius.pill, backgroundColor: color.volt },
-  seconds: {
-    width: 32,
-    textAlign: 'right',
-    color: color.text,
-    fontFamily: font.uiBold,
-    fontSize: 13,
-  },
+  badgeText: { color: color.ink, fontFamily: font.uiBold, fontSize: 12, lineHeight: 15 },
 });

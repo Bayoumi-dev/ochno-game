@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
 
 concurrency:
@@ -24,3 +24,15 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+
+  server-image:
+    # The production server image must build (Docker isn't needed locally).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --build-arg RELEASE=${{ github.sha }} -t ochno-server .
+      - name: Server starts and answers /health
+        run: |
+          docker run -d --name ochno -p 2567:2567 -e ALLOW_DEV_TOKENS_IN_PRODUCTION=true ochno-server
+          for i in $(seq 1 30); do curl -fs localhost:2567/health && exit 0; sleep 1; done
+          docker logs ochno; exit 1

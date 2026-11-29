@@ -1,0 +1,53 @@
+# Ochno game server on a single VPS: the server behind Caddy, which gets and renews the HTTPS
+# certificate by itself. Run from this folder on the VPS (deploy.sh does it):
+#   docker compose up -d --build
+# Needs two files next to it: .env (DOMAIN=...) and server.env (the server's secrets).
+services:
+  server:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: ochno-server
+    restart: unless-stopped
+    env_file: server.env
+    environment:
+      NODE_ENV: production
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-staging}
+    # Games live in memory: give rooms time to finish their current step on a redeploy.
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:2567/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+    logging:
+      options: { max-size: 10m, max-file: '3' }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in deploy/vps/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./downloads:/srv/downloads:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - server
+    logging:
+      options: { max-size: 10m, max-file: '3' }
+
+volumes:
+  caddy_data:
+  caddy_config:

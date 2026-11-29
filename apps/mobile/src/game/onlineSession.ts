@@ -1,6 +1,7 @@
 import { ColyseusSDK, type Room } from '@colyseus/sdk';
 import {
   EMOTE_COOLDOWN_MS,
+  JOIN_BLOCKED,
   PROTOCOL_VERSION,
   QUICK_ROOM_NAME,
   ROOM_NAME,
@@ -18,9 +19,10 @@ import { EMOTE_SHOW_MS } from '@/feel/emotes';
 import { useSettings } from '@/feel/settings';
 import { playSound } from '@/feel/sound';
 import { clearActiveTable, saveActiveTable, type ActiveTable } from '@/net/activeTable';
-import { getAuthToken } from '@/net/identity';
+import { getAuthToken, loadAvatar } from '@/net/identity';
 import { getServerUrl } from '@/net/serverUrl';
 
+import { useAccount } from './account';
 import type { GameClient, GameListener, Move } from './client';
 
 export type SessionSnapshot = {
@@ -105,21 +107,29 @@ export class OnlineSession {
   }
 
   /** Creates a new private table; you become its host. */
-  static async create(displayName: string): Promise<OnlineSession> {
+  static async create(displayName: string, players: number): Promise<OnlineSession> {
     const sdk = await connectSdk();
-    return new OnlineSession(await sdk.create(ROOM_NAME, joinOptions(displayName)));
+    return new OnlineSession(await sdk.create(ROOM_NAME, await joinOptions(displayName, players)));
   }
 
   /** Joins a table by its 6-character code. */
   static async join(code: string, displayName: string): Promise<OnlineSession> {
     const sdk = await connectSdk();
-    return new OnlineSession(await sdk.joinById(code, joinOptions(displayName)));
+    return new OnlineSession(await sdk.joinById(code, await joinOptions(displayName)));
   }
 
   /** Quick match: a public table that starts on its own, with bots in the empty seats. */
-  static async quick(displayName: string): Promise<OnlineSession> {
+  static async quick(displayName: string, players: number): Promise<OnlineSession> {
     const sdk = await connectSdk();
-    return new OnlineSession(await sdk.joinOrCreate(QUICK_ROOM_NAME, joinOptions(displayName)));
+    // The server only matches tables of this size (it filters on maxClients).
+    const options = { ...(await joinOptions(displayName, players)), maxClients: players };
+    try {
+      return new OnlineSession(await sdk.joinOrCreate(QUICK_ROOM_NAME, options));
+    } catch (error) {
+      // The open table has someone you blocked (or who blocked you): start a fresh one.
+      if ((error as { code?: number }).code !== JOIN_BLOCKED) throw error;
+      return new OnlineSession(await sdk.create(QUICK_ROOM_NAME, options));
+    }
   }
 
   /**
@@ -131,7 +141,7 @@ export class OnlineSession {
     try {
       return new OnlineSession(await sdk.reconnect(table.reconnectionToken));
     } catch {
-      return new OnlineSession(await sdk.joinById(table.code, joinOptions(displayName)));
+      return new OnlineSession(await sdk.joinById(table.code, await joinOptions(displayName)));
     }
   }
 
@@ -168,6 +178,7 @@ export class OnlineSession {
   private showEmote({ playerId, emote }: EmoteMessage) {
     const mine = playerId === this.snapshot.playerId;
     if (!mine && !useSettings.getState().emotes) return;
+    if (!mine && useAccount.getState().blockedIds.has(playerId)) return;
     const n = ++this.emoteCount;
     if (!mine) playSound('emote');
     this.update({ emotes: { ...this.snapshot.emotes, [playerId]: { emote, n } } });
@@ -242,11 +253,11 @@ export class OnlineSession {
   }
 }
 
-function joinOptions(displayName: string) {
-  return { protocolVersion: PROTOCOL_VERSION, displayName };
+async function joinOptions(displayName: string, players?: number) {
+  return { protocolVersion: PROTOCOL_VERSION, displayName, players, avatar: await loadAvatar() };
 }
 
-async function connectSdk(): Promise<ColyseusSDK> {
+export async function connectSdk(): Promise<ColyseusSDK> {
   const url = new URL(getServerUrl());
   const secure = url.protocol === 'https:';
   const sdk = new ColyseusSDK({
@@ -264,6 +275,7 @@ export function describeJoinError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   if (/not found|no rooms|invalid room/i.test(message))
     return 'No table with that code. Check it and try again.';
+  if (/is locked|table is full/i.test(message)) return 'That table is full.';
   if (/network|failed to fetch|ECONNREFUSED|timed out/i.test(message)) {
     return "Can't reach the game server. Check your connection.";
   }

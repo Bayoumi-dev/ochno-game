@@ -45,6 +45,28 @@ export function Button({
   );
 }
 
+/** "‹ Back" at the top of a screen: a 48dp target sized to its text. */
+export function BackLink({
+  onPress,
+  label = 'Back',
+  style,
+}: {
+  onPress: () => void;
+  label?: string;
+  style?: ViewStyle;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [styles.back, pressed && styles.backPressed, style]}
+    >
+      <Text style={styles.backText}>{`‹ ${label}`}</Text>
+    </Pressable>
+  );
+}
+
 export function SectionLabel({ children }: { children: ReactNode }) {
   return <Text style={styles.section}>{children}</Text>;
 }
@@ -93,6 +115,9 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.4 },
   pressed: { transform: [{ scale: 0.98 }] },
   label: { fontFamily: font.uiBold, fontSize: 18 },
+  back: { alignSelf: 'flex-start', minHeight: 48, minWidth: 48, justifyContent: 'center' },
+  backPressed: { opacity: 0.6 },
+  backText: { color: color.textMuted, fontFamily: font.ui, fontSize: 16 },
   section: {
     color: color.textMuted,
     fontFamily: font.uiBold,
@@ -101,6 +126,7 @@ const styles = StyleSheet.create({
     marginBottom: space.sm,
   },
   toggleRow: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,

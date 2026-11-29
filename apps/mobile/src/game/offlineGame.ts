@@ -4,6 +4,7 @@ import {
   createMatch,
   createRandom,
   eventsFor,
+  timeoutAction,
   viewFor,
   type Action,
   type BotLevel,
@@ -11,7 +12,7 @@ import {
   type GameState,
   type Rules,
 } from '@ochno/engine';
-import { DEAL_PAUSE_MS, errorMessage } from '@ochno/protocol';
+import { DEAL_PAUSE_MS, errorMessage, type TurnClock } from '@ochno/protocol';
 
 import type { GameClient, GameListener, Move } from './client';
 
@@ -26,6 +27,11 @@ export type OfflineOptions = {
   rules?: Partial<Rules>;
   /** Multiplies every bot delay; 0 makes bots act immediately (tests). */
   speed?: number;
+  /**
+   * Your turn clock, in ms, like online. When it runs out the game draws (and passes)
+   * for you. Unset: no clock.
+   */
+  turnMs?: number;
 };
 
 /** How long bots "think" before a turn, in ms. */
@@ -42,6 +48,9 @@ export class OfflineGame implements GameClient {
   private pendingEvents: GameEvent[];
   private listener: GameListener | null = null;
   private turnTimer: ReturnType<typeof setTimeout> | null = null;
+  private clockTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When your running turn clock runs out (Date.now() ms). */
+  private clockDeadline: number | null = null;
   private catchTimers: ReturnType<typeof setTimeout>[] = [];
   private watchedVulnerable: string | null = null;
   private readonly random: () => number;
@@ -101,11 +110,58 @@ export class OfflineGame implements GameClient {
   }
 
   private publish(events: GameEvent[]) {
+    const newTurn = events.some((e) => e.type === 'turnStarted' || e.type === 'roundStarted');
+    this.schedule(events.some((e) => e.type === 'roundStarted'));
+    this.scheduleClock(newTurn);
     this.listener?.onUpdate({
       view: viewFor(this.state, HUMAN_ID),
       events: eventsFor(events, HUMAN_ID),
+      clock: this.turnClock(),
     });
-    this.schedule(events.some((e) => e.type === 'roundStarted'));
+  }
+
+  private turnClock(): TurnClock | null {
+    const total = this.options.turnMs;
+    if (!total || this.clockDeadline === null) return null;
+    return {
+      playerId: HUMAN_ID,
+      msLeft: Math.max(0, this.clockDeadline - Date.now()),
+      totalMs: total,
+    };
+  }
+
+  /**
+   * Your turn clock: starts on each of your turns and keeps running while the same turn
+   * goes on (after drawing a playable card), as on the server.
+   */
+  private scheduleClock(newTurn: boolean) {
+    const total = this.options.turnMs;
+    const yours =
+      this.state.status === 'playing' && this.state.players[this.state.round.turn]!.id === HUMAN_ID;
+    if (!total || !yours) {
+      this.stopClock();
+      return;
+    }
+    if (!newTurn && this.clockDeadline !== null) return;
+    this.stopClock();
+    this.clockDeadline = Date.now() + total;
+    this.clockTimer = setTimeout(() => this.timedOut(), total);
+  }
+
+  /** Out of time: draw, and pass a playable card that draw gave you. */
+  private timedOut() {
+    this.clockTimer = null;
+    this.clockDeadline = null;
+    for (let i = 0; i < 2 && this.state.status === 'playing'; i++) {
+      if (this.state.players[this.state.round.turn]!.id !== HUMAN_ID) break;
+      if (!this.apply(timeoutAction(this.state))) break;
+    }
+  }
+
+  private stopClock() {
+    if (this.clockTimer) clearTimeout(this.clockTimer);
+    this.clockTimer = null;
+    this.clockDeadline = null;
   }
 
   /** After every change: queue the next bot turn and any bot catches. */
@@ -158,5 +214,6 @@ export class OfflineGame implements GameClient {
     this.turnTimer = null;
     for (const t of this.catchTimers) clearTimeout(t);
     this.catchTimers = [];
+    this.stopClock();
   }
 }

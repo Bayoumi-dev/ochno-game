@@ -7,22 +7,23 @@ type Props = {
   text: string;
   /** Who sent it, for screen readers. */
   name: string;
-  /** Where it sits: under an opponent's chip, or floating above your hand. */
+  /** Where it sits: under an opponent's seat, or above your avatar. */
   placement?: 'below' | 'center';
 };
 
 /** A reaction bubble. The parent unmounts it when it should go away. */
 export function EmoteBubble({ text, name, placement = 'below' }: Props) {
   return (
+    // A box wider than the seat, so the bubble isn't squeezed by it.
     <Animated.View
       entering={ZoomIn.springify().damping(14)}
       exiting={FadeOut.duration(200)}
       pointerEvents="none"
-      style={[styles.bubble, placement === 'below' ? styles.below : styles.center]}
+      style={[styles.box, placement === 'below' ? styles.below : styles.center]}
       accessibilityLiveRegion="polite"
       accessibilityLabel={`${name}: ${text}`}
     >
-      <Text style={styles.text} numberOfLines={1}>
+      <Text maxFontSizeMultiplier={1.3} style={[styles.bubble, styles.text]} numberOfLines={1}>
         {text}
       </Text>
     </Animated.View>
@@ -30,15 +31,20 @@ export function EmoteBubble({ text, name, placement = 'below' }: Props) {
 }
 
 const styles = StyleSheet.create({
-  bubble: {
+  box: {
     position: 'absolute',
-    alignSelf: 'center',
+    left: -80,
+    right: -80,
+    alignItems: 'center',
+    zIndex: 10,
+    elevation: 6,
+  },
+  bubble: {
     paddingHorizontal: space.md,
     paddingVertical: 6,
     borderRadius: radius.pill,
     backgroundColor: color.cream,
-    zIndex: 10,
-    elevation: 6,
+    overflow: 'hidden',
   },
   below: { top: '100%', marginTop: 6 },
   center: { top: -44 },

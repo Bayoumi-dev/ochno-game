@@ -19,7 +19,10 @@ export function TopBar({
     <View style={styles.bar}>
       <Wordmark size={30} />
       <View style={styles.right}>
-        <Text style={styles.meta}>{`Round ${round} · ${points} pts`}</Text>
+        <Text
+          maxFontSizeMultiplier={1.3}
+          style={styles.meta}
+        >{`Round ${round} · ${points} pts`}</Text>
         {onEmote && (
           <Pressable
             onPress={onEmote}
@@ -27,7 +30,9 @@ export function TopBar({
             accessibilityLabel="React"
             style={({ pressed }) => [styles.menu, pressed && styles.pressed]}
           >
-            <Text style={styles.emote}>🙂</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.emote}>
+              🙂
+            </Text>
           </Pressable>
         )}
         <Pressable
@@ -56,10 +61,11 @@ const styles = StyleSheet.create({
   right: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   meta: { color: color.textMuted, fontFamily: font.ui, fontSize: 15 },
   menu: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderRadius: radius.md,
-    backgroundColor: color.surface,
+    // Soft dark buttons on the felt.
+    backgroundColor: 'rgba(0,0,0,0.25)',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,

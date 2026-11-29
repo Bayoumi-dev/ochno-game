@@ -25,19 +25,24 @@ export function playerName(view: PlayerView, id: string): string {
   return view.players.find((p) => p.id === id)?.name ?? 'Someone';
 }
 
-/** The line under the table telling the player what to do. */
-export function turnPrompt(view: PlayerView): { strong: string; rest: string } {
-  if (view.status !== 'playing') return { strong: 'Round over', rest: '' };
+/** The one line under your seat telling you what to do; `yours` while it's your turn. */
+export function turnPrompt(view: PlayerView): { text: string; yours: boolean } {
+  if (view.status !== 'playing') return { text: 'Round over', yours: false };
   if (view.turnPlayerId !== view.you) {
-    return { strong: `${playerName(view, view.turnPlayerId)}'s turn`, rest: '' };
+    return { text: `${playerName(view, view.turnPlayerId)} is playing…`, yours: false };
   }
-  if (view.drawnCardId) return { strong: 'Your turn', rest: ' · play the card you drew, or pass' };
-  if (view.pendingDraw > 0 && view.playableCardIds.length === 0) {
-    return { strong: 'Your turn', rest: ` · draw ${view.pendingDraw}` };
+  const yours = (text: string) => ({ text, yours: true });
+  const me = view.players.find((p) => p.id === view.you);
+  const canPlay = view.playableCardIds.length > 0;
+  if (view.drawnCardId) return yours('Your turn · play the card you drew, or pass');
+  if (view.pendingDraw > 0) {
+    return canPlay
+      ? yours(`Your turn · stack a lit card or draw ${view.pendingDraw}`)
+      : yours(`No match · tap the deck to draw ${view.pendingDraw}`);
   }
-  if (view.playableCardIds.length === 0)
-    return { strong: 'Your turn', rest: ' · nothing to play, draw' };
-  return { strong: 'Your turn', rest: ' · tap a card, then play' };
+  if (!canPlay) return yours('No match · tap the deck to draw');
+  if (view.hand.length === 2 && !me?.calledOchno) return yours('Your turn · 2 cards left');
+  return yours('Your turn · tap a lit card');
 }
 
 /**

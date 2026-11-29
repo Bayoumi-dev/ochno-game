@@ -23,8 +23,9 @@ type Props = {
   width: number;
   cardWidth: number;
   playableIds: string[];
+  /** A card held up (a wild while you pick its suit). */
   selectedId: string | null;
-  /** Dim cards that can't be played (only meaningful on your turn). */
+  /** Your turn: light up the cards you can play and dim the rest. */
   dimUnplayable: boolean;
   /** New cards appear after these delays (ms), as their flights land. */
   enterDelays: Record<string, number>;
@@ -34,9 +35,17 @@ type Props = {
 
 const MIN_SPACING = 30;
 const LIFT = 22;
+/** Lit (playable) cards stand a little prouder than the rest. */
+const LIT_LIFT = 10;
+const OUTLINE = 3;
+/** The outer cards of a long hand drop no lower than this, so they stay in view. */
+const ARC_DROP = 24;
 const MOVE = LinearTransition.duration(180);
 
-/** Your cards, fanned on a gentle arc. Scrolls sideways when the hand gets long. */
+/**
+ * Your cards, fanned on a gentle arc. On your turn the playable ones light up and a tap
+ * plays them. Scrolls sideways when the hand gets long.
+ */
 export function Hand({
   cards,
   width,
@@ -73,6 +82,7 @@ export function Hand({
           const playable = playableIds.includes(card.id);
           const selected = card.id === selectedId;
           const dim = dimUnplayable && !playable;
+          const lit = dimUnplayable && playable;
           const delay = enterDelays[card.id];
           return (
             <Animated.View
@@ -85,7 +95,10 @@ export function Hand({
                 styles.card,
                 {
                   left: start + i * spacing,
-                  top: LIFT + Math.abs(offset) ** 2 * 1.4 + (selected ? -LIFT : 0),
+                  top:
+                    LIFT +
+                    Math.min(Math.abs(offset) ** 2 * 1.4, ARC_DROP) -
+                    (selected ? LIFT : lit ? LIT_LIFT : 0),
                   zIndex: i,
                 },
               ]}
@@ -97,12 +110,18 @@ export function Hand({
                     ref={anchorRef(`card:${card.id}`)}
                     onPress={() => onPress(card.id)}
                     accessibilityRole="button"
-                    accessibilityLabel={cardLabel(card)}
-                    accessibilityHint={
-                      playable ? (selected ? 'Tap again to play' : 'Tap to select') : undefined
-                    }
+                    accessibilityLabel={`${cardLabel(card)}${
+                      dimUnplayable ? (playable ? ', playable' : ', not playable') : ''
+                    }`}
+                    accessibilityHint={lit ? 'Tap to play' : undefined}
                     accessibilityState={{ selected, disabled: dim }}
                   >
+                    {lit && (
+                      <View
+                        pointerEvents="none"
+                        style={[styles.outline, { borderRadius: radius + OUTLINE }]}
+                      />
+                    )}
                     <Card card={card} width={cardWidth} />
                     {dim && (
                       <View style={[styles.dim, { borderRadius: radius }]} pointerEvents="none" />
@@ -138,4 +157,13 @@ function Shaker({ active, children }: { active: number; children: ReactNode }) {
 const styles = StyleSheet.create({
   card: { position: 'absolute' },
   dim: { ...StyleSheet.absoluteFill, backgroundColor: color.ink, opacity: 0.55 },
+  outline: {
+    position: 'absolute',
+    left: -OUTLINE,
+    top: -OUTLINE,
+    right: -OUTLINE,
+    bottom: -OUTLINE,
+    borderWidth: OUTLINE,
+    borderColor: color.volt,
+  },
 });
