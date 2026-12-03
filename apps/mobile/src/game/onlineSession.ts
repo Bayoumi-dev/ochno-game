@@ -85,6 +85,7 @@ export class OnlineSession {
   private chatOpen = false;
   private emoteCount = 0;
   private lastEmoteAt = 0;
+  private waitingEmote: ReturnType<typeof setTimeout> | null = null;
   private lastState: StateMessage | null = null;
   private lastLudo: LudoStateMessage | null = null;
   private ludoListener: LudoListener | null = null;
@@ -257,13 +258,18 @@ export class OnlineSession {
     this.room.send('rematch', {});
   }
 
-  /** Sends a reaction. Returns false while the last one is cooling down. */
-  sendEmote(emote: Emote): boolean {
-    const now = Date.now();
-    if (now - this.lastEmoteAt < EMOTE_COOLDOWN_MS) return false;
-    this.lastEmoteAt = now;
-    this.room.send('emote', { emote });
-    return true;
+  /** Sends a reaction. While the last one is cooling down, the newest waits its turn. */
+  sendEmote(emote: Emote): void {
+    if (this.waitingEmote) clearTimeout(this.waitingEmote);
+    this.waitingEmote = null;
+    // Too soon after the last one, and the server would drop it: it goes as soon as it may.
+    const wait = this.lastEmoteAt + EMOTE_COOLDOWN_MS + 100 - Date.now();
+    if (wait > 0) {
+      this.waitingEmote = setTimeout(() => this.sendEmote(emote), wait);
+      return;
+    }
+    this.lastEmoteAt = Date.now();
+    if (!this.leaving) this.room.send('emote', { emote });
   }
 
   private showEmote({ playerId, emote }: EmoteMessage) {

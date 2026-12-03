@@ -25,7 +25,7 @@ const GAP = 6;
 /**
  * Everyone around the middle circle, on the full-screen felt. You sit at the bottom; the
  * others sit, in turn order, clockwise from you: one across, two at the top corners, three
- * left, top, right. The circle sits exactly halfway between the top seats and you, and side
+ * left, top, right. The middle sits exactly halfway between the top seats and you, and side
  * seats line up with its middle.
  */
 export function Table({ width, height, large, opponents, you, center }: Props) {
@@ -46,14 +46,16 @@ export function Table({ width, height, large, opponents, you, center }: Props) {
     yourAvatar - m.youRing / 2 - middle - GAP,
   );
   const diameter = Math.max(150, Math.min(2 * radius, sideRoom, width * 0.8, MAX_CIRCLE));
+  // Short of height (the chat line under your cards), it's an oval: side seats stay off the cards.
+  const wide = Math.max(diameter, Math.min(sideRoom, width * 0.8, MAX_CIRCLE));
   const circleTop = middle - diameter / 2;
   const mid = width / 2;
 
   // Where each opponent's seat box goes (its top-left corner).
   const across = (x: number): Box => ({ x: x - m.width / 2, y: top });
   const side = (x: number): Box => ({ x: x - m.width / 2, y: middle - m.ring / 2 });
-  const corner = Math.min(mid - m.width / 2 - 4, Math.max(diameter * 0.42, m.width / 2 + 8));
-  const sideX = Math.max(m.width / 2 + 2, (width - diameter) / 2 + 4);
+  const corner = Math.min(mid - m.width / 2 - 4, Math.max(wide * 0.42, m.width / 2 + 8));
+  const sideX = Math.max(m.width / 2 + 2, (width - wide) / 2 + 4);
   const spots: Box[] =
     n === 1
       ? [across(mid)]
@@ -63,8 +65,8 @@ export function Table({ width, height, large, opponents, you, center }: Props) {
 
   return (
     <View style={{ width, height }}>
-      <View style={[styles.abs, { left: (width - diameter) / 2, top: circleTop }]}>
-        <TableCenter width={diameter} height={diameter} {...center} />
+      <View style={[styles.abs, { left: (width - wide) / 2, top: circleTop }]}>
+        <TableCenter width={wide} height={diameter} {...center} />
       </View>
       <View
         style={[styles.abs, styles.you, { top: yourAvatar - m.youRing / 2 }]}

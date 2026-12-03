@@ -1,6 +1,6 @@
 import type { BotLevel } from '@ochno/engine';
 import { router, useLocalSearchParams } from 'expo-router';
-import { TURN_SECONDS, type Emote } from '@ochno/protocol';
+import { TURN_SECONDS } from '@ochno/protocol';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
@@ -11,12 +11,13 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AVATARS } from '@/components/Avatar';
-import { ChatSheet } from '@/components/ChatSheet';
+import { ChatBar } from '@/components/chat/ChatBar';
+import { TableChat } from '@/components/chat/TableChat';
+import { useSteadyInsets } from '@/components/chat/useSteadyInsets';
 import { PlayerSheet, type SheetPlayer } from '@/components/PlayerSheet';
-import { EmotePicker } from '@/components/table/EmotePicker';
 import { Felt } from '@/components/table/Felt';
 import { FlyLayer } from '@/components/table/FlyLayer';
 import { Hand } from '@/components/table/Hand';
@@ -80,18 +81,16 @@ export default function GameScreen() {
   const online = mode === 'online';
   const seats = seatCount(players);
   const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const insets = useSteadyInsets();
   const g = useGame();
   const connectionLost = useOnline((s) => online && Boolean(s.snapshot?.closed));
   const reconnecting = useOnline((s) => online && Boolean(s.snapshot?.reconnecting));
   const lobby = useOnline((s) => (online ? (s.snapshot?.lobby ?? null) : null));
   const emotes = useOnline((s) => (online ? s.snapshot?.emotes : undefined));
   const bubbles = useOnline((s) => (online ? s.snapshot?.bubbles : undefined));
-  const unread = useOnline((s) => (online ? (s.snapshot?.unread ?? 0) : 0));
   const [chatOpen, setChatOpen] = useState(false);
   const [yourPhoto, setYourPhoto] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [sheetPlayer, setSheetPlayer] = useState<SheetPlayer | null>(null);
   const [middle, setMiddle] = useState<{ width: number; height: number } | null>(null);
   const [yourAvatar, setYourAvatar] = useState<number | null>(null);
@@ -129,11 +128,6 @@ export default function GameScreen() {
     setMenuOpen(true);
     return true;
   }, []);
-
-  const pickEmote = (emote: Emote) => {
-    useOnline.getState().session?.sendEmote(emote);
-    setPickerOpen(false);
-  };
 
   useEffect(() => {
     if (connectionLost) {
@@ -227,14 +221,14 @@ export default function GameScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+    <SafeAreaView
+      style={[styles.screen, { paddingBottom: insets.bottom + space.sm }]}
+      edges={['top']}
+    >
       <Felt />
       <TopBar
         meta={view.rules.singleRound ? undefined : `Round ${view.round} · ${me?.score ?? 0} pts`}
         onMenu={openMenu}
-        onEmote={online ? () => setPickerOpen(true) : undefined}
-        onChat={online ? () => setChatOpen(true) : undefined}
-        unread={unread}
       />
       {reconnecting && (
         <View style={styles.banner} accessibilityLiveRegion="polite">
@@ -358,6 +352,8 @@ export default function GameScreen() {
         onPress={away ? noop : playCard}
       />
 
+      {online && <ChatBar onOpen={() => setChatOpen(true)} />}
+
       <SuitPicker
         card={view.hand.find((c) => c.id === g.pendingWildId) ?? null}
         hand={view.hand}
@@ -400,10 +396,7 @@ export default function GameScreen() {
         />
       )}
       {online && (
-        <EmotePicker visible={pickerOpen} onPick={pickEmote} onClose={() => setPickerOpen(false)} />
-      )}
-      {online && (
-        <ChatSheet
+        <TableChat
           visible={chatOpen}
           onClose={() => setChatOpen(false)}
           seats={lobby?.seats ?? []}
@@ -414,7 +407,7 @@ export default function GameScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: tableColor.feltEdge, paddingBottom: space.sm },
+  screen: { flex: 1, backgroundColor: tableColor.feltEdge },
   middle: { flex: 1 },
   status: { alignItems: 'center', marginTop: space.xs, paddingHorizontal: space.md },
   prompt: { color: color.textMuted, fontFamily: font.uiBold, fontSize: 15 },

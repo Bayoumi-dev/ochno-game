@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useSecondsLeft } from '@/components/table/TurnClock';
 import { Avatar } from '@/components/Avatar';
-import { ChatSheet } from '@/components/ChatSheet';
+import { TableChat } from '@/components/chat/TableChat';
 import { OnlineRow } from '@/components/OnlineRow';
 import { PlayerSheet, type SheetPlayer } from '@/components/PlayerSheet';
 import { BackLink, Button, SectionLabel, ToggleRow } from '@/components/ui';
@@ -40,7 +40,7 @@ function LobbyChat({ seats }: { seats: SeatInfo[] }) {
           </View>
         )}
       </Pressable>
-      <ChatSheet visible={open} onClose={() => setOpen(false)} seats={seats} />
+      <TableChat visible={open} onClose={() => setOpen(false)} seats={seats} />
     </>
   );
 }

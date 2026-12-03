@@ -1,5 +1,4 @@
 import { FIGHT_RULES, type FightBotLevel } from '@ochno/fight';
-import { type Emote } from '@ochno/protocol';
 import { GLView } from 'expo-gl';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -17,13 +16,13 @@ import {
   View,
 } from 'react-native';
 import Animated, { FadeOut, ZoomIn } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ChatSheet } from '@/components/ChatSheet';
+import { ChatBar } from '@/components/chat/ChatBar';
+import { TableChat } from '@/components/chat/TableChat';
+import { useSteadyInsets } from '@/components/chat/useSteadyInsets';
 import { FighterHud, RoundClock } from '@/components/fight/FightHud';
 import { FightPad } from '@/components/fight/FightPad';
 import { FACES, type FighterName } from '@/components/fight/sprites';
-import { EmojiBar } from '@/components/table/EmojiBar';
 import { Reaction } from '@/components/emotes/Reaction';
 import { EmoteBubble } from '@/components/table/EmoteBubble';
 import { MenuSheet } from '@/components/table/MenuSheet';
@@ -57,17 +56,15 @@ export default function FightScreen() {
   const online = mode === 'online';
   const yourPick: FighterName = fighterParam === 'bubu' ? 'bubu' : 'dudu';
   const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const insets = useSteadyInsets();
   const lobby = useOnline((s) => (online ? (s.snapshot?.lobby ?? null) : null));
   const emotes = useOnline((s) => (online ? s.snapshot?.emotes : undefined));
   const bubbles = useOnline((s) => (online ? s.snapshot?.bubbles : undefined));
-  const unread = useOnline((s) => (online ? (s.snapshot?.unread ?? 0) : 0));
   const reconnecting = useOnline((s) => online && Boolean(s.snapshot?.reconnecting));
   const connectionLost = useOnline((s) => online && Boolean(s.snapshot?.closed));
   const me = useOnline((s) => (online ? (s.snapshot?.playerId ?? null) : 'you'));
   const [menuOpen, setMenuOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
   const [hud, setHud] = useState<FightHudState | null>(null);
   const [callouts, setCallouts] = useState<Callout[]>([]);
   const [noGraphics, setNoGraphics] = useState(false);
@@ -211,26 +208,24 @@ export default function FightScreen() {
           </View>
           <View style={styles.tools} pointerEvents="box-none">
             <Tool icon="≡" label="Menu" onPress={openMenu} />
-            {online && (
-              <View style={styles.toolGroup}>
-                <Tool icon="😀" label="Emojis" onPress={() => setEmojiOpen((v) => !v)} />
-                <Tool
-                  icon="💬"
-                  label={unread ? `Chat, ${unread} new` : 'Chat'}
-                  badge={unread}
-                  onPress={() => setChatOpen(true)}
-                />
-              </View>
-            )}
           </View>
-          {emojiOpen && (
-            <EmojiBar
-              onPick={(emote: Emote) => {
-                useOnline.getState().session?.sendEmote(emote);
-                setEmojiOpen(false);
-              }}
-            />
-          )}
+        </View>
+      )}
+
+      {online && hud && mine && other && (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.chat,
+            {
+              // Between the stick and the buttons.
+              left: insets.left + 196,
+              right: Math.max(insets.right, 18) + 290,
+              bottom: Math.max(insets.bottom, 4),
+            },
+          ]}
+        >
+          <ChatBar onOpen={() => setChatOpen(true)} />
         </View>
       )}
 
@@ -336,7 +331,7 @@ export default function FightScreen() {
         }}
       />
       {online && (
-        <ChatSheet
+        <TableChat
           visible={chatOpen}
           onClose={() => setChatOpen(false)}
           seats={lobby?.seats ?? []}
@@ -356,17 +351,7 @@ function bannerOf(hud: FightHudState): string | null {
   return null;
 }
 
-function Tool({
-  icon,
-  label,
-  badge = 0,
-  onPress,
-}: {
-  icon: string;
-  label: string;
-  badge?: number;
-  onPress: () => void;
-}) {
+function Tool({ icon, label, onPress }: { icon: string; label: string; onPress: () => void }) {
   return (
     <Pressable
       onPress={onPress}
@@ -378,11 +363,6 @@ function Tool({
       <Text style={styles.toolIcon} allowFontScaling={false}>
         {icon}
       </Text>
-      {badge > 0 && (
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>{badge > 9 ? '9+' : badge}</Text>
-        </View>
-      )}
     </Pressable>
   );
 }
@@ -457,7 +437,7 @@ const styles = StyleSheet.create({
   hud: { position: 'absolute', left: 0, right: 0 },
   bars: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   tools: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
-  toolGroup: { flexDirection: 'row', gap: 8 },
+  chat: { position: 'absolute', alignItems: 'center' },
   tool: {
     width: 38,
     height: 38,
@@ -467,19 +447,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   toolIcon: { fontSize: 18, color: '#FFFFFF' },
-  badge: {
-    position: 'absolute',
-    top: 2,
-    right: 2,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
-    paddingHorizontal: 3,
-    backgroundColor: color.ember,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badgeText: { color: color.white, fontFamily: font.uiBold, fontSize: 10 },
   pressed: { opacity: 0.7 },
   side: { position: 'absolute', top: '30%', width: 230, alignItems: 'center' },
   sideLeft: { left: '9%' },

@@ -5,7 +5,7 @@ import {
   type Colour,
   type TokenIndex,
 } from '@ochno/ludo';
-import { LUDO_TURN_SECONDS, type Emote } from '@ochno/protocol';
+import { LUDO_TURN_SECONDS } from '@ochno/protocol';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -18,10 +18,12 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Avatar, AVATARS } from '@/components/Avatar';
-import { ChatSheet } from '@/components/ChatSheet';
+import { CHAT_BAR_HEIGHT, ChatBar } from '@/components/chat/ChatBar';
+import { TableChat } from '@/components/chat/TableChat';
+import { useSteadyInsets } from '@/components/chat/useSteadyInsets';
 import { Board } from '@/components/ludo/Board';
 import { ROLL_MS } from '@/components/ludo/Dice';
 import { cellOf, cornerOf, GRID, type Cell, type Corner } from '@/components/ludo/geometry';
@@ -29,7 +31,6 @@ import { LudoBackground, ludoColor } from '@/components/ludo/LudoBackground';
 import { LudoSeat } from '@/components/ludo/LudoSeat';
 import { Token } from '@/components/ludo/Token';
 import { PlayerSheet, type SheetPlayer } from '@/components/PlayerSheet';
-import { EmojiBar } from '@/components/table/EmojiBar';
 import { MenuSheet } from '@/components/table/MenuSheet';
 import { TopBar } from '@/components/table/TopBar';
 import { Button } from '@/components/ui';
@@ -111,13 +112,12 @@ export default function LudoScreen() {
   const seats = seatCount(players);
   const offlineGoal = goalParam === '2' ? 2 : 4;
   const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const insets = useSteadyInsets();
   const connectionLost = useOnline((s) => online && Boolean(s.snapshot?.closed));
   const reconnecting = useOnline((s) => online && Boolean(s.snapshot?.reconnecting));
   const lobby = useOnline((s) => (online ? (s.snapshot?.lobby ?? null) : null));
   const emotes = useOnline((s) => (online ? s.snapshot?.emotes : undefined));
   const bubbles = useOnline((s) => (online ? s.snapshot?.bubbles : undefined));
-  const unread = useOnline((s) => (online ? (s.snapshot?.unread ?? 0) : 0));
   const [chatOpen, setChatOpen] = useState(false);
   const [yourPhoto, setYourPhoto] = useState<string | null>(null);
   const onlineMe = useOnline((s) => s.snapshot?.playerId ?? null);
@@ -232,7 +232,7 @@ export default function LudoScreen() {
   // Sizes: the board takes the width, leaving room for the seats above and below.
   const usable = height - insets.top - insets.bottom;
   const boardSize = Math.floor(
-    Math.min(width - 16, usable - 64 - 2 * 76 - 60 - (online ? 48 : 0), 560),
+    Math.min(width - 16, usable - 64 - 2 * 76 - 60 - (online ? CHAT_BAR_HEIGHT : 0), 560),
   );
   const cell = boardSize / GRID;
 
@@ -351,14 +351,9 @@ export default function LudoScreen() {
   const voted = Boolean(me && votes.includes(me));
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={[styles.screen, { paddingBottom: insets.bottom }]} edges={['top']}>
       <LudoBackground />
-      <TopBar
-        word="ludo"
-        onMenu={openMenu}
-        onChat={online ? () => setChatOpen(true) : undefined}
-        unread={unread}
-      />
+      <TopBar word="ludo" onMenu={openMenu} />
       {reconnecting && (
         <View style={styles.banner}>
           <Text style={styles.bannerText}>Connection lost · reconnecting…</Text>
@@ -429,9 +424,7 @@ export default function LudoScreen() {
           </Text>
         </View>
       </View>
-      {online && (
-        <EmojiBar onPick={(emote: Emote) => useOnline.getState().session?.sendEmote(emote)} />
-      )}
+      {online && <ChatBar onOpen={() => setChatOpen(true)} />}
 
       <Modal
         visible={view.status === 'over'}
@@ -505,7 +498,7 @@ export default function LudoScreen() {
         />
       )}
       {online && (
-        <ChatSheet
+        <TableChat
           visible={chatOpen}
           onClose={() => setChatOpen(false)}
           seats={lobby?.seats ?? []}

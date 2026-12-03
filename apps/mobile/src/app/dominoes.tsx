@@ -1,6 +1,6 @@
 import { duty, endsFor, openEnds, playableTiles, type End, type Tile } from '@ochno/dominoes';
 import type { BotLevel } from '@ochno/engine';
-import { DOMINO_TURN_SECONDS, dominoRulesOf, DominoTableId, type Emote } from '@ochno/protocol';
+import { DOMINO_TURN_SECONDS, dominoRulesOf, DominoTableId } from '@ochno/protocol';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -12,11 +12,13 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import Animated, { FadeIn, FadeOut, ZoomIn } from 'react-native-reanimated';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { ZoomIn } from 'react-native-reanimated';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Avatar, AVATARS } from '@/components/Avatar';
-import { ChatSheet } from '@/components/ChatSheet';
+import { CHAT_BAR_HEIGHT, ChatBar } from '@/components/chat/ChatBar';
+import { TableChat } from '@/components/chat/TableChat';
+import { useSteadyInsets } from '@/components/chat/useSteadyInsets';
 import { DominoBoard } from '@/components/dominoes/Board';
 import { DominoBackground, dominoColor } from '@/components/dominoes/DominoBackground';
 import { DominoHand } from '@/components/dominoes/DominoHand';
@@ -24,7 +26,6 @@ import { DominoRoundSheet } from '@/components/dominoes/DominoRoundSheet';
 import { DominoSeat, SEAT_RING, SEAT_WIDTH, Shout } from '@/components/dominoes/DominoSeat';
 import { Reaction } from '@/components/emotes/Reaction';
 import { PlayerSheet, type SheetPlayer } from '@/components/PlayerSheet';
-import { EmojiBar } from '@/components/table/EmojiBar';
 import { EmoteBubble } from '@/components/table/EmoteBubble';
 import { MenuSheet } from '@/components/table/MenuSheet';
 import { TopBar } from '@/components/table/TopBar';
@@ -81,13 +82,12 @@ export default function DominoScreen() {
   const seats = Number.isInteger(n) && n >= 2 && n <= 4 ? n : 2;
   const tableId = DominoTableId.catch('draw-0').parse(params.table);
   const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const insets = useSteadyInsets();
   const connectionLost = useOnline((s) => online && Boolean(s.snapshot?.closed));
   const reconnecting = useOnline((s) => online && Boolean(s.snapshot?.reconnecting));
   const lobby = useOnline((s) => (online ? (s.snapshot?.lobby ?? null) : null));
   const emotes = useOnline((s) => (online ? s.snapshot?.emotes : undefined));
   const bubbles = useOnline((s) => (online ? s.snapshot?.bubbles : undefined));
-  const unread = useOnline((s) => (online ? (s.snapshot?.unread ?? 0) : 0));
   const onlineMe = useOnline((s) => s.snapshot?.playerId ?? null);
   const me = online ? onlineMe : DOMINO_HUMAN_ID;
   const [client, setClient] = useState<DominoClient | null>(null);
@@ -95,7 +95,6 @@ export default function DominoScreen() {
   const [yourPhoto, setYourPhoto] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
   const [sheetPlayer, setSheetPlayer] = useState<SheetPlayer | null>(null);
   const [picked, setPicked] = useState<{ tile: Tile; version: number } | null>(null);
   /** The result sheet is up for this state. */
@@ -262,7 +261,7 @@ export default function DominoScreen() {
     if (!last) return null;
     if (last.playerId === me) {
       if (tap?.tile === last.tile) return { x: tap.x, y: tap.y };
-      return { x: width / 2, y: height - insets.bottom - 70 };
+      return { x: width / 2, y: height - insets.bottom - 70 - (online ? CHAT_BAR_HEIGHT : 0) };
     }
     const spot = spots[opponents.findIndex((p) => p.id === last.playerId)];
     if (!spot) return null;
@@ -300,16 +299,9 @@ export default function DominoScreen() {
   const mustDraw = must === 'draw';
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={[styles.screen, { paddingBottom: insets.bottom }]} edges={['top']}>
       <DominoBackground />
-      <TopBar
-        word="dominoes"
-        meta={meta}
-        onMenu={openMenu}
-        onEmote={online ? () => setEmojiOpen((v) => !v) : undefined}
-        onChat={online ? () => setChatOpen(true) : undefined}
-        unread={unread}
-      />
+      <TopBar word="dominoes" meta={meta} onMenu={openMenu} />
       {reconnecting && (
         <View style={styles.banner}>
           <Text style={styles.bannerText}>Connection lost · reconnecting…</Text>
@@ -503,20 +495,7 @@ export default function DominoScreen() {
         onTile={onTile}
       />
 
-      {emojiOpen && online && (
-        <Animated.View
-          entering={FadeIn.duration(120)}
-          exiting={FadeOut.duration(120)}
-          style={[styles.emojis, { top: insets.top + 56 }]}
-        >
-          <EmojiBar
-            onPick={(emote: Emote) => {
-              useOnline.getState().session?.sendEmote(emote);
-              setEmojiOpen(false);
-            }}
-          />
-        </Animated.View>
-      )}
+      {online && <ChatBar onOpen={() => setChatOpen(true)} />}
 
       <DominoRoundSheet
         visible={resting && sheetFor === version}
@@ -569,7 +548,7 @@ export default function DominoScreen() {
         />
       )}
       {online && (
-        <ChatSheet
+        <TableChat
           visible={chatOpen}
           onClose={() => setChatOpen(false)}
           seats={lobby?.seats ?? []}
@@ -666,14 +645,6 @@ const styles = StyleSheet.create({
   },
   score: { alignItems: 'flex-end' },
   scoreValue: { color: color.volt, fontFamily: font.display, fontSize: 26, lineHeight: 30 },
-  emojis: {
-    position: 'absolute',
-    alignSelf: 'center',
-    backgroundColor: 'rgba(14,15,20,0.85)',
-    borderRadius: 26,
-    zIndex: 20,
-    elevation: 10,
-  },
   banner: {
     marginHorizontal: space.md,
     marginBottom: space.xs,
