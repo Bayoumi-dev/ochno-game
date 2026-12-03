@@ -37,17 +37,20 @@ function RootLayout() {
   const pathname = usePathname();
   const atTable =
     pathname.startsWith('/game') ||
+    pathname.startsWith('/dominoes') ||
     pathname.startsWith('/ludo') ||
     pathname.startsWith('/fight') ||
     pathname.startsWith('/lobby');
   const tableGame = useOnline((s) => s.snapshot?.lobby?.game);
   const game = pathname.startsWith('/fight')
     ? 'fight'
-    : pathname.startsWith('/ludo')
-      ? 'ludo'
-      : pathname.startsWith('/game')
-        ? 'ochno'
-        : tableGame;
+    : pathname.startsWith('/dominoes')
+      ? 'dominoes'
+      : pathname.startsWith('/ludo')
+        ? 'ludo'
+        : pathname.startsWith('/game')
+          ? 'ochno'
+          : tableGame;
   useEffect(() => {
     usePresence.getState().setStatus(atTable ? 'playing' : 'menu', atTable ? { game } : undefined);
   }, [atTable, game]);

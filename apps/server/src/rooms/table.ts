@@ -4,6 +4,7 @@ import {
   CHAT_BURST_WINDOW_MS,
   CHAT_HISTORY_LENGTH,
   CHAT_MIN_INTERVAL_MS,
+  dominoTableId,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   RoomName,
@@ -11,6 +12,7 @@ import {
   TableSize,
   type AwayReason,
   type ChatMessage,
+  type DominoTableId,
   type GameId,
   type LobbyState,
   type SeatInfo,
@@ -173,6 +175,8 @@ export function seatInfo(seat: Seat, hostId: string | null): SeatInfo {
 export type TableListing = {
   game: GameId;
   goal: number | null;
+  /** Dominoes: the table's rules; quick match compares it too. */
+  dominoTable: DominoTableId | null;
   visibility: Visibility;
   name: string;
   host: { name: string; avatar: number | null; photoUrl: string | null } | null;
@@ -187,6 +191,7 @@ export function tableListing(lobby: LobbyState): TableListing {
   return {
     game: lobby.game,
     goal: lobby.goal,
+    dominoTable: lobby.domino && dominoTableId(lobby.domino),
     visibility: lobby.visibility,
     name: lobby.name,
     host: host ? { name: host.name, avatar: host.avatar, photoUrl: host.photoUrl } : null,

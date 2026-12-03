@@ -1,6 +1,7 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 
 import {
+  dominoRulesOf,
   API,
   BlockRequest,
   GAME_ROOMS,
@@ -155,7 +156,8 @@ const rooms = createEndpoint(
       if (t?.visibility !== 'public' || t.game !== game || !t.host) return [];
       const { name, host, players, maxPlayers, status } = t;
       const goal = t.goal ?? null;
-      return [{ code: room.roomId, game, name, host, players, maxPlayers, goal, status }];
+      const domino = t.dominoTable ? dominoRulesOf(t.dominoTable) : null;
+      return [{ code: room.roomId, game, name, host, players, maxPlayers, goal, domino, status }];
     });
     summaries.sort((a, b) => Number(a.status === 'playing') - Number(b.status === 'playing'));
     return { rooms: summaries.slice(0, ROOM_LIST_LIMIT) };

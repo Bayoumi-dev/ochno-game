@@ -16,6 +16,7 @@
   "dependencies": {
     "@colyseus/tools": "^0.18.11",
     "@electric-sql/pglite": "^0.6.0",
+    "@ochno/dominoes": "workspace:*",
     "@ochno/engine": "workspace:*",
     "@ochno/fight": "workspace:*",
     "@ochno/ludo": "workspace:*",

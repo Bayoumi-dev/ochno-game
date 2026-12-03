@@ -344,6 +344,7 @@ describe('Fight server', () => {
         players: 1,
         maxPlayers: 2,
         goal: null,
+        domino: null,
         status: 'lobby',
       },
     ]);

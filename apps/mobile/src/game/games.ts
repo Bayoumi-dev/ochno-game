@@ -1,8 +1,10 @@
+import type { DominoRules } from '@ochno/dominoes';
 import type { GameId } from '@ochno/protocol';
 
 /** What the club shows for each game. */
 export const GAME_INFO: Record<GameId, { name: string; wordmark: string; tagline: string }> = {
   ochno: { name: 'Ochno', wordmark: 'ochno', tagline: 'Cards · match colour or number' },
+  dominoes: { name: 'Dominoes', wordmark: 'dominoes', tagline: 'Tiles · match the ends' },
   ludo: { name: 'Ludo', wordmark: 'ludo', tagline: 'Dice · race your 4 tokens home' },
   fight: {
     name: 'Dudu Bubu fight',
@@ -16,13 +18,33 @@ export function gameName(game: GameId | null | undefined): string {
 }
 
 /** The screen that plays `game`. */
-export function gameScreen(game: GameId | null | undefined): '/game' | '/ludo' | '/fight' {
-  return game === 'ludo' ? '/ludo' : game === 'fight' ? '/fight' : '/game';
+const SCREENS = {
+  ochno: '/game',
+  dominoes: '/dominoes',
+  ludo: '/ludo',
+  fight: '/fight',
+} as const satisfies Record<GameId, string>;
+
+export function gameScreen(game: GameId | null | undefined) {
+  return SCREENS[game ?? 'ochno'];
 }
 
 export function isGameId(value: unknown): value is GameId {
-  return value === 'ochno' || value === 'ludo' || value === 'fight';
+  return typeof value === 'string' && Object.hasOwn(GAME_INFO, value);
 }
+
+/** What each way to play dominoes is called. */
+export const DOMINO_MODE_NAME = { draw: 'Draw', block: 'Block', fives: 'Fives' } as const;
+
+/** "Draw · 1 round", "Fives · to 100". */
+export function dominoLabel({ mode, target }: DominoRules): string {
+  return `${DOMINO_MODE_NAME[mode]} · ${target ? `to ${target}` : '1 round'}`;
+}
+
+/** Where the chosen domino rules are saved (a DominoTableId). */
+export const DOMINO_TABLE_KEY = 'dominoes.table';
+/** Set once the player has seen how to play dominoes. */
+export const DOMINO_HELP_KEY = 'dominoes.help';
 
 /** Where your Dudu Bubu fight character is saved. */
 export const FIGHTER_KEY = 'fight.fighter';

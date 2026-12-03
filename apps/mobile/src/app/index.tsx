@@ -34,6 +34,7 @@ import { APP_VARIANT } from '@/net/variant';
 /** Each game's tile colours: lit centre, dark edge. */
 const TILE: Record<GameId, [string, string]> = {
   ochno: ['#16805F', '#0A4E3A'],
+  dominoes: ['#A96A3E', '#3A1E0D'],
   ludo: ['#34479A', '#151D45'],
   fight: ['#FF9BB3', '#C2456A'],
 };
@@ -181,6 +182,7 @@ export default function HomeScreen() {
                   style={[
                     styles.tileArt,
                     game === 'ludo' && { right: 64, top: 10 },
+                    game === 'dominoes' && { right: 58, top: 8 },
                     game === 'fight' && { right: 58, top: 16 },
                   ]}
                 >

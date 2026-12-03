@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import { StyleSheet, View } from 'react-native';
 
 import { Card } from '@/components/card';
+import { TileFace } from '@/components/dominoes/TileFace';
 import { Board } from '@/components/ludo/Board';
 import { Dice } from '@/components/ludo/Dice';
 
@@ -15,7 +16,7 @@ const FAN = [
 /** Dudu and Bubu playing: the fight game's picture (448 × 270). */
 const FIGHT_ART = require('../../assets/fight/pose_play.png') as number;
 
-/** A small picture of each game: fanned cards, a board and a dice, or Dudu and Bubu. */
+/** A small picture of each game: cards, domino tiles, a board and a dice, or Dudu and Bubu. */
 export function GameArt({ game, size }: { game: GameId; size: number }) {
   if (game === 'fight') {
     return (
@@ -38,6 +39,29 @@ export function GameArt({ game, size }: { game: GameId; size: number }) {
           style={[styles.abs, { left: 0, top: size * 0.06, transform: [{ rotate: '-14deg' }] }]}
         >
           <Dice size={size * 0.26} value={5} rollKey={0} active={false} muted={false} />
+        </View>
+      </View>
+    );
+  }
+  if (game === 'dominoes') {
+    const u = size * 0.34;
+    return (
+      <View style={{ width: size, height: u * 2.5 }} pointerEvents="none">
+        <View
+          style={[
+            styles.abs,
+            { left: size * 0.1, top: u * 0.25, transform: [{ rotate: '-15deg' }] },
+          ]}
+        >
+          <TileFace p={6} q={5} u={u} standing />
+        </View>
+        <View
+          style={[
+            styles.abs,
+            { right: size * 0.12, top: u * 0.1, transform: [{ rotate: '11deg' }] },
+          ]}
+        >
+          <TileFace p={3} q={2} u={u} standing />
         </View>
       </View>
     );

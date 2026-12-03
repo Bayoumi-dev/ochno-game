@@ -47,6 +47,9 @@ importers:
       '@expo-google-fonts/space-grotesk':
         specifier: ^0.4.1
         version: 0.4.1
+      '@ochno/dominoes':
+        specifier: workspace:*
+        version: link:../../packages/dominoes
       '@ochno/engine':
         specifier: workspace:*
         version: link:../../packages/engine
@@ -168,6 +171,9 @@ importers:
       '@electric-sql/pglite':
         specifier: ^0.6.0
         version: 0.6.0
+      '@ochno/dominoes':
+        specifier: workspace:*
+        version: link:../../packages/dominoes
       '@ochno/engine':
         specifier: workspace:*
         version: link:../../packages/engine
@@ -206,6 +212,16 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
 
+  packages/dominoes:
+    dependencies:
+      '@ochno/engine':
+        specifier: workspace:*
+        version: link:../engine
+    devDependencies:
+      fast-check:
+        specifier: ^4.11.0
+        version: 4.11.0
+
   packages/engine:
     devDependencies:
       fast-check:
@@ -233,6 +249,9 @@ importers:
 
   packages/protocol:
     dependencies:
+      '@ochno/dominoes':
+        specifier: workspace:*
+        version: link:../dominoes
       '@ochno/engine':
         specifier: workspace:*
         version: link:../engine

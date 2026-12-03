@@ -8,6 +8,8 @@ import {
   ServerMessageType,
   type ChatHistoryMessage,
   type ChatMessage,
+  type DominoStateMessage,
+  type DominoTableId,
   type Emote,
   type EmoteMessage,
   type FightStateMessage,
@@ -31,6 +33,7 @@ import { getServerUrl } from '@/net/serverUrl';
 
 import { useAccount } from './account';
 import type { GameClient, GameListener, Move } from './client';
+import type { DominoClient, DominoListener } from './dominoClient';
 import { OnlineFight, type FightClient } from './fightClient';
 import type { LudoClient, LudoListener, LudoMove } from './ludoClient';
 
@@ -85,6 +88,8 @@ export class OnlineSession {
   private lastState: StateMessage | null = null;
   private lastLudo: LudoStateMessage | null = null;
   private ludoListener: LudoListener | null = null;
+  private lastDomino: DominoStateMessage | null = null;
+  private dominoListener: DominoListener | null = null;
   private lastFight: FightStateMessage | null = null;
   private fight: OnlineFight | null = null;
   private lastStateAt = 0;
@@ -105,12 +110,15 @@ export class OnlineSession {
     );
     room.onMessage(
       ServerMessageType.state,
-      (m: StateMessage | LudoStateMessage | FightStateMessage) => {
+      (m: StateMessage | LudoStateMessage | DominoStateMessage | FightStateMessage) => {
         this.lastStateAt = Date.now();
-        // Fights are packed, Ludo views have tokens; Ochno views have a hand.
+        // Fights are packed, Ludo views have tokens, domino views a chain; the rest is Ochno.
         if ('fight' in m) {
           this.lastFight = m;
           this.fight?.receive(m);
+        } else if ('chain' in m.view) {
+          this.lastDomino = m as DominoStateMessage;
+          this.dominoListener?.onUpdate(this.lastDomino);
         } else if ('tokens' in m.view) {
           this.lastLudo = m as LudoStateMessage;
           this.ludoListener?.onUpdate(this.lastLudo);
@@ -128,6 +136,7 @@ export class OnlineSession {
     room.onMessage(ServerMessageType.error, (m: ErrorMessage) => {
       if (this.gameListener) this.gameListener.onError(m);
       else if (this.ludoListener) this.ludoListener.onError(m);
+      else if (this.dominoListener) this.dominoListener.onError(m);
       else this.update({ error: m.message });
     });
     room.onDrop((code: number, reason?: string) => {
@@ -163,6 +172,7 @@ export class OnlineSession {
       visibility?: Visibility;
       roomName?: string;
       goal?: 2 | 4;
+      dominoTable?: DominoTableId;
       fighter?: 'dudu' | 'bubu';
     } = {},
   ): Promise<OnlineSession> {
@@ -186,6 +196,8 @@ export class OnlineSession {
     goal?: 2 | 4,
     /** Dudu Bubu fight: the character you'd like to play. */
     fighter?: 'dudu' | 'bubu',
+    /** Dominoes: quick match only pairs people who chose the same rules. */
+    dominoTable?: DominoTableId,
   ): Promise<OnlineSession> {
     const room = GAME_ROOMS[game].quick;
     const sdk = await connectSdk();
@@ -194,6 +206,7 @@ export class OnlineSession {
       ...(await joinOptions(displayName, players)),
       maxClients: players,
       ...(game === 'ludo' ? { goal: goal ?? 4 } : {}),
+      ...(game === 'dominoes' ? { dominoTable: dominoTable ?? 'draw-0' } : {}),
       ...(game === 'fight' && fighter ? { fighter } : {}),
     };
     try {
@@ -307,6 +320,7 @@ export class OnlineSession {
     this.leaving = true;
     this.gameListener = null;
     this.ludoListener = null;
+    this.dominoListener = null;
     this.fight = null;
     void clearActiveTable();
     void this.room.leave(true).catch(() => undefined);
@@ -366,6 +380,29 @@ export class OnlineSession {
         const stateVersion = this.lastLudo?.view.version ?? 0;
         if (move.type === 'roll') this.room.send('roll', { stateVersion });
         else this.room.send('move', { stateVersion, token: move.token });
+      },
+      dispose: () => this.leave(),
+    };
+  }
+
+  /** The domino screen's view of this table. Disposing it leaves the table. */
+  dominoClient(): DominoClient {
+    return {
+      start: (listener) => {
+        this.dominoListener = listener;
+        const last = this.lastDomino;
+        if (last) {
+          const elapsed = Date.now() - this.lastStateAt;
+          const clock = last.clock && { ...last.clock, msLeft: last.clock.msLeft - elapsed };
+          const nextRoundInMs = last.nextRoundInMs === null ? null : last.nextRoundInMs - elapsed;
+          // Straight from the lobby, the deal is still news; later it isn't.
+          const events = elapsed < 2500 ? last.events : [];
+          listener.onUpdate({ ...last, events, clock, nextRoundInMs });
+        }
+      },
+      send: ({ type, ...move }) => {
+        const stateVersion = this.lastDomino?.view.version ?? 0;
+        this.room.send(type, { stateVersion, ...move });
       },
       dispose: () => this.leave(),
     };

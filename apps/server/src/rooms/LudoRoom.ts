@@ -647,6 +647,7 @@ export class LudoRoom extends Room {
     return {
       game: 'ludo',
       goal: this.goal,
+      domino: null,
       code: this.roomId,
       mode: this.mode,
       visibility: this.visibility,

@@ -12,7 +12,7 @@ import { PlayerSheet, type SheetPlayer } from '@/components/PlayerSheet';
 import { BackLink, Button, SectionLabel, ToggleRow } from '@/components/ui';
 import { CONTENT_MAX_WIDTH, color, font, radius, space } from '@/design/tokens';
 import { useMusic } from '@/feel/music';
-import { gameName, gameScreen } from '@/game/games';
+import { dominoLabel, gameName, gameScreen } from '@/game/games';
 import { invitePlayer } from '@/game/invites';
 import { useOnline } from '@/game/online';
 import { usePresence } from '@/game/presence';
@@ -134,7 +134,7 @@ export default function Lobby() {
       <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
         <BackLink onPress={leave} label="Leave table" style={styles.back} />
 
-        <SectionLabel>{`${gameName(game).toUpperCase()}${lobby.goal ? ` · ${lobby.goal} GOALS` : ''} · TABLE CODE`}</SectionLabel>
+        <SectionLabel>{`${gameName(game).toUpperCase()}${lobby.goal ? ` · ${lobby.goal} GOALS` : ''}${lobby.domino ? ` · ${dominoLabel(lobby.domino).toUpperCase()}` : ''} · TABLE CODE`}</SectionLabel>
         <View style={styles.codeRow}>
           <Text
             style={styles.code}

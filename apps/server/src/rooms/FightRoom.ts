@@ -668,6 +668,7 @@ export class FightRoom extends Room {
     return {
       game: 'fight',
       goal: null,
+      domino: null,
       code: this.roomId,
       mode: this.mode,
       visibility: this.visibility,

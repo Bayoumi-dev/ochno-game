@@ -1,4 +1,16 @@
 import {
+  ALL_TILES,
+  DOMINO_MODES,
+  DOMINO_TARGETS,
+  type DominoAction,
+  type DominoErrorCode,
+  type DominoEvent,
+  type DominoMode,
+  type DominoRules,
+  type DominoTarget,
+  type DominoView,
+} from '@ochno/dominoes';
+import {
   SUITS,
   type Action,
   type BotLevel,
@@ -21,14 +33,14 @@ import { z } from 'zod';
  * Bump when a message shape changes incompatibly.
  * The server refuses clients on a different version and the app asks the player to update.
  */
-export const PROTOCOL_VERSION = 12;
+export const PROTOCOL_VERSION = 13;
 
 /** Name of the Colyseus room for private tables, joined by code. */
 export const ROOM_NAME = 'ochno';
 /** Name of the Colyseus room for quick match: public tables that fill with bots. */
 export const QUICK_ROOM_NAME = 'ochno_quick';
 /** The games in the club. Tables, invites and the online list say which one. */
-export const GAMES = ['ochno', 'ludo', 'fight'] as const;
+export const GAMES = ['ochno', 'dominoes', 'ludo', 'fight'] as const;
 export type GameId = (typeof GAMES)[number];
 export const GameIdSchema = z.enum(GAMES);
 
@@ -40,9 +52,14 @@ export const LUDO_QUICK_ROOM_NAME = 'ludo_quick';
 export const FIGHT_ROOM_NAME = 'fight';
 export const FIGHT_QUICK_ROOM_NAME = 'fight_quick';
 
+/** Domino rooms: private/public tables and quick match. */
+export const DOMINOES_ROOM_NAME = 'dominoes';
+export const DOMINOES_QUICK_ROOM_NAME = 'dominoes_quick';
+
 /** Colyseus room names for each game: [private, quick match]. */
 export const GAME_ROOMS: Record<GameId, { private: string; quick: string }> = {
   ochno: { private: ROOM_NAME, quick: QUICK_ROOM_NAME },
+  dominoes: { private: DOMINOES_ROOM_NAME, quick: DOMINOES_QUICK_ROOM_NAME },
   ludo: { private: LUDO_ROOM_NAME, quick: LUDO_QUICK_ROOM_NAME },
   fight: { private: FIGHT_ROOM_NAME, quick: FIGHT_QUICK_ROOM_NAME },
 };
@@ -58,6 +75,10 @@ export const TIMEOUTS_BEFORE_TAKEOVER = 2;
 export const DEAL_PAUSE_MS = 1800;
 /** Ludo: seconds for each roll and each move. On timeout the server rolls or moves for you. */
 export const LUDO_TURN_SECONDS = 12;
+/** Dominoes: seconds for each move. On timeout the server plays, draws or passes for you. */
+export const DOMINO_TURN_SECONDS = 20;
+/** Dominoes: seconds the round's result stays before the next round is dealt. */
+export const DOMINO_ROUND_SECONDS = 15;
 /** Seconds a quick-match table waits for people before bots fill the empty seats. */
 export const QUICK_FILL_SECONDS = 8;
 /** Seconds an invite stays open before it expires. */
@@ -237,6 +258,32 @@ export type FighterChoice = z.infer<typeof FighterSchema>;
 /** Ludo goals: tokens a player must get home to win. */
 export const LudoGoalSchema = z.union([z.literal(2), z.literal(4)]) satisfies z.ZodType<LudoGoal>;
 
+export const DominoModeSchema = z.enum(DOMINO_MODES) satisfies z.ZodType<DominoMode>;
+export const DominoTargetSchema = z.union([
+  z.literal(DOMINO_TARGETS[0]),
+  z.literal(DOMINO_TARGETS[1]),
+  z.literal(DOMINO_TARGETS[2]),
+]) satisfies z.ZodType<DominoTarget>;
+export const DominoRulesSchema = z.object({
+  mode: DominoModeSchema,
+  target: DominoTargetSchema,
+}) satisfies z.ZodType<DominoRules>;
+
+/** A table's rules in one word, e.g. "draw-0" or "fives-100" (quick match compares it). */
+export const DominoTableId = z.enum(
+  DOMINO_MODES.flatMap((mode) => DOMINO_TARGETS.map((target) => `${mode}-${target}` as const)),
+);
+export type DominoTableId = z.infer<typeof DominoTableId>;
+
+export function dominoTableId({ mode, target }: DominoRules): DominoTableId {
+  return `${mode}-${target}`;
+}
+
+export function dominoRulesOf(id: DominoTableId): DominoRules {
+  const [mode, target] = id.split('-');
+  return { mode: mode as DominoMode, target: Number(target) as DominoTarget };
+}
+
 export const JoinOptions = z.object({
   protocolVersion: z.number().int(),
   displayName: z.string().trim().min(1).max(20),
@@ -251,6 +298,8 @@ export const JoinOptions = z.object({
   goal: LudoGoalSchema.optional(),
   /** Dudu Bubu fight: the character you'd like to play (you get the other if it's taken). */
   fighter: FighterSchema.optional(),
+  /** Dominoes: the rules and the points to play to. Quick match only pairs equal ones. */
+  dominoTable: DominoTableId.optional(),
 });
 export type JoinOptions = z.infer<typeof JoinOptions>;
 
@@ -391,6 +440,8 @@ export type LobbyState = {
   game: GameId;
   /** Ludo: tokens home needed to win (2 or 4); null for Ochno and Dudu Bubu fight. */
   goal: LudoGoal | null;
+  /** Dominoes: the table's rules; null for the other games. */
+  domino: DominoRules | null;
   code: string;
   mode: TableMode;
   /** 'public' tables are in the room list (GET /rooms); quick-match tables never are. */
@@ -520,6 +571,7 @@ export type StateMessage = {
 export type ErrorCode =
   | GameErrorCode
   | LudoErrorCode
+  | DominoErrorCode
   | 'unknownMessage'
   | 'invalidMessage'
   | 'staleState'
@@ -548,6 +600,11 @@ const ERROR_TEXT: Record<ErrorCode, string> = {
   mustRoll: 'Roll the dice first.',
   mustMove: 'Move a token first.',
   illegalMove: "That token can't move.",
+  tileNotInHand: "That tile isn't in your hand.",
+  illegalTile: "That tile doesn't fit there.",
+  mustPlay: 'You have a tile that fits.',
+  mustDraw: 'Draw a tile first.',
+  nothingToDraw: 'There is nothing to draw.',
   unknownMessage: 'Unknown message.',
   invalidMessage: 'Invalid message.',
   staleState: 'The table changed. Try again.',
@@ -626,6 +683,70 @@ export type LudoStateMessage = {
   events: LudoEvent[];
   /** Null while a bot plays the turn and after the match. */
   clock: TurnClock | null;
+};
+
+// ---------------------------------------------------------------------------
+// Dominoes
+// ---------------------------------------------------------------------------
+
+/** Domino lobby messages: the same as Ludo's. */
+export const DominoLobbyMessages = LudoLobbyMessages;
+export type DominoStartMessage = z.infer<typeof DominoLobbyMessages.start>;
+
+/** Domino moves a client may send. */
+export const DominoClientMessages = {
+  play: z.object({
+    stateVersion: StateVersion,
+    tile: z.enum(ALL_TILES as [string, ...string[]]),
+    end: z.enum(['left', 'right']),
+  }),
+  draw: z.object({ stateVersion: StateVersion }),
+  pass: z.object({ stateVersion: StateVersion }),
+  /** Deal the next round now. Any seated player may send it. */
+  nextRound: z.object({ stateVersion: StateVersion }),
+} as const;
+
+export type ParsedDominoMessage =
+  | { ok: true; action: DominoAction; stateVersion: number }
+  | { ok: false; error: 'unknownMessage' | 'invalidMessage' };
+
+/** Validates a raw domino move and turns it into a rules action for `playerId`. */
+export function parseDominoMessage(
+  type: string,
+  payload: unknown,
+  playerId: string,
+): ParsedDominoMessage {
+  switch (type) {
+    case 'play': {
+      const m = DominoClientMessages.play.safeParse(payload ?? {});
+      if (!m.success) return { ok: false, error: 'invalidMessage' };
+      const { stateVersion, tile, end } = m.data;
+      return { ok: true, action: { type, playerId, tile, end }, stateVersion };
+    }
+    case 'draw':
+    case 'pass': {
+      const m = DominoClientMessages[type].safeParse(payload ?? {});
+      if (!m.success) return { ok: false, error: 'invalidMessage' };
+      return { ok: true, action: { type, playerId }, stateVersion: m.data.stateVersion };
+    }
+    case 'nextRound': {
+      const m = DominoClientMessages.nextRound.safeParse(payload ?? {});
+      if (!m.success) return { ok: false, error: 'invalidMessage' };
+      return { ok: true, action: { type }, stateVersion: m.data.stateVersion };
+    }
+    default:
+      return { ok: false, error: 'unknownMessage' };
+  }
+}
+
+/** Sent on every domino change (message type `state`); each player gets their own view. */
+export type DominoStateMessage = {
+  view: DominoView;
+  events: DominoEvent[];
+  /** Null while a bot plays the turn, between rounds and after the match. */
+  clock: TurnClock | null;
+  /** Between rounds: ms until the next one is dealt. */
+  nextRoundInMs: number | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -760,6 +881,8 @@ export const RoomSummary = z.object({
   maxPlayers: z.number().int(),
   /** Ludo: tokens home needed to win; null for Ochno and Dudu Bubu fight. */
   goal: z.number().int().nullable(),
+  /** Dominoes: the table's rules; null for the other games. */
+  domino: DominoRulesSchema.nullable(),
   /** Only 'lobby' tables can be joined; 'playing' ones are listed so people see busy tables. */
   status: z.enum(['lobby', 'playing']),
 });

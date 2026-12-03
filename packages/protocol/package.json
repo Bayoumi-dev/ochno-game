@@ -15,6 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ochno/dominoes": "workspace:*",
     "@ochno/engine": "workspace:*",
     "@ochno/fight": "workspace:*",
     "@ochno/ludo": "workspace:*",

@@ -11,7 +11,13 @@ export type SoundId =
   | 'roundEnd'
   | 'emote'
   | 'error'
-  | 'tick';
+  | 'tick'
+  | 'domino1'
+  | 'domino2'
+  | 'domino3'
+  | 'dominoDraw'
+  | 'dominoPass'
+  | 'dominoShuffle';
 
 /** From weakest to strongest; one update plays only the strongest. */
 export const HAPTICS = ['selection', 'light', 'medium', 'heavy', 'success', 'error'] as const;

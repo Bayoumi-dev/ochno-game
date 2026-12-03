@@ -294,6 +294,7 @@ describe('Ludo server', () => {
         players: 2,
         maxPlayers: 4,
         goal: 4,
+        domino: null,
         status: 'lobby',
       },
     ]);

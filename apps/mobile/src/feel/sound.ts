@@ -16,6 +16,12 @@ const SOURCES: Record<SoundId, number> = {
   emote: require('../../assets/sounds/emote.wav'),
   error: require('../../assets/sounds/error.wav'),
   tick: require('../../assets/sounds/tick.wav'),
+  domino1: require('../../assets/sounds/domino1.wav'),
+  domino2: require('../../assets/sounds/domino2.wav'),
+  domino3: require('../../assets/sounds/domino3.wav'),
+  dominoDraw: require('../../assets/sounds/dominoDraw.wav'),
+  dominoPass: require('../../assets/sounds/dominoPass.wav'),
+  dominoShuffle: require('../../assets/sounds/dominoShuffle.wav'),
 };
 
 const players = new Map<SoundId, AudioPlayer>();

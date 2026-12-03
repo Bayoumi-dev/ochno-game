@@ -1,5 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { MAX_PLAYERS, MIN_PLAYERS, type OnlinePlayer, type RoomSummary } from '@ochno/protocol';
+import { DOMINO_MODES, DOMINO_TARGETS, type DominoRules } from '@ochno/dominoes';
+import {
+  dominoRulesOf,
+  dominoTableId,
+  DominoTableId,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
+  type OnlinePlayer,
+  type RoomSummary,
+} from '@ochno/protocol';
 import type { BotLevel } from '@ochno/engine';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
@@ -9,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/Avatar';
 import { CreateRoomSheet, type NewRoom } from '@/components/CreateRoomSheet';
 import { FighterPicker } from '@/components/fight/FighterPicker';
+import { HowToDominoes } from '@/components/dominoes/HowToDominoes';
 import { HowToFight } from '@/components/fight/HowToFight';
 import type { FighterName } from '@/components/fight/sprites';
 import { GameArt } from '@/components/GameArt';
@@ -17,6 +27,10 @@ import { Wordmark } from '@/components/Wordmark';
 import { CONTENT_MAX_WIDTH, color, font, radius, space } from '@/design/tokens';
 import { useMusic } from '@/feel/music';
 import {
+  DOMINO_HELP_KEY,
+  DOMINO_MODE_NAME,
+  DOMINO_TABLE_KEY,
+  dominoLabel,
   FIGHT_HELP_KEY,
   FIGHTER_KEY,
   GAME_INFO,
@@ -34,6 +48,12 @@ import { loadDisplayName } from '@/net/identity';
 import { useServerHealth } from '@/net/useServerHealth';
 
 const SIZES = Array.from({ length: MAX_PLAYERS - MIN_PLAYERS + 1 }, (_, i) => MIN_PLAYERS + i);
+const MODE_HINT = { draw: 'Classic', block: 'No pile', fives: 'American' } as const;
+const MODE_TEXT = {
+  draw: 'No match? Draw from the pile until you can play.',
+  block: 'No drawing: no match means you pass.',
+  fives: 'Score whenever the open ends add up to a multiple of 5.',
+} as const;
 /** How often the room list refreshes while you look at it. */
 const ROOMS_REFRESH_MS = 5000;
 
@@ -66,6 +86,9 @@ export default function StartScreen() {
   const fight = game === 'fight';
   const [fighter, setFighter] = useState<FighterName>('dudu');
   const [helpOpen, setHelpOpen] = useState(false);
+  const dominoes = game === 'dominoes';
+  const [rules, setRules] = useState<DominoRules>({ mode: 'draw', target: 0 });
+  const table = dominoTableId(rules);
   const seats = fight ? 2 : players;
   useMusic(fight ? 'fightMenu' : null);
 
@@ -75,8 +98,14 @@ export default function StartScreen() {
       if (SIZES.includes(n)) setPlayers(n);
     });
     void loadDisplayName().then(setMe);
-    void AsyncStorage.getItem(FIGHT_HELP_KEY).then((seen) => {
-      if (fight && !seen) setHelpOpen(true);
+    if (fight || dominoes) {
+      void AsyncStorage.getItem(fight ? FIGHT_HELP_KEY : DOMINO_HELP_KEY).then((seen) => {
+        if (!seen) setHelpOpen(true);
+      });
+    }
+    void AsyncStorage.getItem(DOMINO_TABLE_KEY).then((saved) => {
+      const id = DominoTableId.safeParse(saved);
+      if (id.success) setRules(dominoRulesOf(id.data));
     });
     void AsyncStorage.getItem(FIGHTER_KEY).then((saved) => {
       if (saved === 'dudu' || saved === 'bubu') setFighter(saved);
@@ -84,7 +113,7 @@ export default function StartScreen() {
     void AsyncStorage.getItem(LUDO_GOAL_KEY).then((saved) => {
       if (saved === '2' || saved === '4') setGoal(saved === '2' ? 2 : 4);
     });
-  }, [game, fight]);
+  }, [game, fight, dominoes]);
 
   // The room list, refreshed while this screen is in front.
   useFocusEffect(
@@ -107,7 +136,7 @@ export default function StartScreen() {
 
   function closeHelp() {
     setHelpOpen(false);
-    void AsyncStorage.setItem(FIGHT_HELP_KEY, '1');
+    void AsyncStorage.setItem(fight ? FIGHT_HELP_KEY : DOMINO_HELP_KEY, '1');
   }
 
   function chooseFighter(f: FighterName) {
@@ -118,6 +147,12 @@ export default function StartScreen() {
   function chooseGoal(g: 2 | 4) {
     setGoal(g);
     void AsyncStorage.setItem(LUDO_GOAL_KEY, String(g));
+  }
+
+  function chooseRules(change: Partial<DominoRules>) {
+    const next = { ...rules, ...change };
+    setRules(next);
+    void AsyncStorage.setItem(DOMINO_TABLE_KEY, dominoTableId(next));
   }
 
   function choosePlayers(n: number) {
@@ -153,6 +188,7 @@ export default function StartScreen() {
           roomName: room.name,
           ...(ludo ? { goal } : {}),
           ...(fight ? { fighter } : {}),
+          ...(dominoes ? { dominoTable: table } : {}),
         },
       );
       useOnline.getState().set(session);
@@ -200,7 +236,7 @@ export default function StartScreen() {
           </Pressable>
         </View>
 
-        {!fight && (
+        {!fight && !dominoes && (
           <View style={styles.art}>
             <GameArt game={game} size={game === 'ludo' ? 170 : 160} />
           </View>
@@ -263,9 +299,68 @@ export default function StartScreen() {
             </>
           )}
 
+          {dominoes && (
+            <>
+              <Text style={[styles.label, styles.goalLabel]}>RULES</Text>
+              <View style={styles.sizes} accessibilityRole="radiogroup">
+                {DOMINO_MODES.map((mode) => {
+                  const on = rules.mode === mode;
+                  return (
+                    <Pressable
+                      key={mode}
+                      onPress={() => chooseRules({ mode })}
+                      accessibilityRole="radio"
+                      accessibilityHint={MODE_TEXT[mode]}
+                      accessibilityState={{ checked: on }}
+                      style={[styles.size, styles.goal, on && styles.sizeActive]}
+                    >
+                      <Text style={[styles.goalText, on && styles.sizeTextActive]}>
+                        {DOMINO_MODE_NAME[mode]}
+                      </Text>
+                      <Text style={[styles.goalHint, on && styles.sizeTextActive]}>
+                        {MODE_HINT[mode]}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text style={styles.ruleText}>{MODE_TEXT[rules.mode]}</Text>
+              <Text style={styles.label}>GOAL</Text>
+              <View style={styles.sizes} accessibilityRole="radiogroup">
+                {DOMINO_TARGETS.map((target) => {
+                  const on = rules.target === target;
+                  return (
+                    <Pressable
+                      key={target}
+                      onPress={() => chooseRules({ target })}
+                      accessibilityRole="radio"
+                      accessibilityLabel={target ? `First to ${target} points` : 'One round'}
+                      accessibilityState={{ checked: on }}
+                      style={[styles.size, styles.goal, on && styles.sizeActive]}
+                    >
+                      <Text style={[styles.goalText, on && styles.sizeTextActive]}>
+                        {target || '1 round'}
+                      </Text>
+                      <Text style={[styles.goalHint, on && styles.sizeTextActive]}>
+                        {target ? 'points' : 'Quick game'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Pressable
+                onPress={() => setHelpOpen(true)}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.help, pressed && styles.pressed]}
+              >
+                <Text style={styles.helpText}>❔ How to play</Text>
+              </Pressable>
+            </>
+          )}
+
           <Pressable
             onPress={() =>
-              void open(() => OnlineSession.quick(game, me, seats, goal, fighter), 'quick')
+              void open(() => OnlineSession.quick(game, me, seats, goal, fighter, table), 'quick')
             }
             disabled={busy !== null || offline}
             accessibilityRole="button"
@@ -294,7 +389,7 @@ export default function StartScreen() {
               onPress={() =>
                 router.push({
                   pathname: gameScreen(game),
-                  params: { level, players: String(seats), goal: String(goal), fighter },
+                  params: { level, players: String(seats), goal: String(goal), fighter, table },
                 })
               }
               accessibilityRole="button"
@@ -379,6 +474,7 @@ export default function StartScreen() {
       </ScrollView>
 
       {fight && <HowToFight visible={helpOpen} onClose={closeHelp} />}
+      {dominoes && <HowToDominoes visible={helpOpen} onClose={closeHelp} />}
       <CreateRoomSheet
         visible={createOpen}
         game={game}
@@ -413,7 +509,7 @@ function RoomRow({ room, busy, onJoin }: { room: RoomSummary; busy: boolean; onJ
         <Text style={styles.roomSub} numberOfLines={1}>
           {room.status === 'playing'
             ? 'Playing now'
-            : `${room.players} / ${room.maxPlayers} players${room.goal ? ` · ${room.goal} goals` : ''} · waiting`}
+            : `${room.players} / ${room.maxPlayers} players${room.goal ? ` · ${room.goal} goals` : ''}${room.domino ? ` · ${dominoLabel(room.domino)}` : ''} · waiting`}
         </Text>
         <View style={styles.dots}>
           {Array.from({ length: room.maxPlayers }, (_, i) => (
@@ -492,6 +588,13 @@ const styles = StyleSheet.create({
     borderBottomColor: '#C08F0C',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  ruleText: {
+    color: '#C3C4CC',
+    fontFamily: font.ui,
+    fontSize: 14,
+    lineHeight: 19,
+    marginBottom: space.xs,
   },
   playText: { color: color.ink, fontFamily: font.uiBold, fontSize: 20 },
   row: { flexDirection: 'row', gap: space.sm },
