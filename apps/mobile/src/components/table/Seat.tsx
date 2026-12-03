@@ -1,5 +1,5 @@
 import type { PlayerSummary } from '@ochno/engine';
-import type { AwayReason } from '@ochno/protocol';
+import type { AwayReason, Emote } from '@ochno/protocol';
 import { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -15,6 +15,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { Avatar } from '@/components/Avatar';
+import { Reaction } from '@/components/emotes/Reaction';
 import { cardColor, color, font, radius } from '@/design/tokens';
 import { anchorRef } from '@/feel/flights';
 
@@ -67,7 +68,7 @@ export type OpponentSeatProps = {
   /** Online: false while their connection is down. */
   connected: boolean;
   /** Online: the reaction they just sent. */
-  emote: { text: string; n: number } | null;
+  emote: { emote: Emote; n: number } | null;
   /** Online, people only: opens block / report. */
   onPress?: () => void;
 };
@@ -129,9 +130,7 @@ export function OpponentSeat({
               style={dimmed && styles.dimmed}
             />
           </View>
-          {emote && (
-            <EmoteBubble key={emote.n} text={emote.text} name={player.name} placement="over" big />
-          )}
+          {emote && <Reaction key={emote.n} emote={emote.emote} name={player.name} />}
           <View
             style={[
               styles.count,
@@ -170,7 +169,7 @@ type YouSeatProps = {
   photoUrl?: string | null;
   isTurn: boolean;
   clock: ClockProps | null;
-  emote: { text: string; n: number } | null;
+  emote: { emote: Emote; n: number } | null;
   /** The chat line you just wrote. */
   chat?: { text: string; n: number } | null;
   /** Left of your avatar, e.g. Pass after drawing a playable card. */
@@ -217,7 +216,7 @@ export function YouSeat({
           photoUrl={photoUrl ?? null}
           clock={isTurn ? clock : null}
         />
-        {emote && <EmoteBubble key={emote.n} text={emote.text} name="You" placement="over" big />}
+        {emote && <Reaction key={emote.n} emote={emote.emote} name="You" />}
         {chat && !emote && (
           <EmoteBubble key={chat.n} text={chat.text} name="You" placement="center" />
         )}

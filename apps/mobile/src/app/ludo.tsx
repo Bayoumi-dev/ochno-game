@@ -35,7 +35,6 @@ import { TopBar } from '@/components/table/TopBar';
 import { Button } from '@/components/ui';
 import { color, font, radius, space } from '@/design/tokens';
 import { announce } from '@/feel/a11y';
-import { EMOTE_TEXT } from '@/feel/emotes';
 import { LUDO_HUMAN_ID, OfflineLudo, type LudoClient } from '@/game/ludoClient';
 import { useOnline } from '@/game/online';
 import { tokenKey, useLudo } from '@/game/useLudo';
@@ -255,8 +254,7 @@ export default function LudoScreen() {
   const passedOn = Boolean(holding && lastRoll?.passed);
   const diceOwner = holding ?? turnId;
   const emoteOf = (id: string) => {
-    const e = emotes?.[id];
-    return e ? { text: EMOTE_TEXT[e.emote], n: e.n } : null;
+    return emotes?.[id] ?? null;
   };
   const clockFor = (id: string) =>
     playing && g.clock?.playerId === id && turnId === id && !seatOf(id)?.away

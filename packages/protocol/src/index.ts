@@ -335,21 +335,9 @@ export const JOIN_BLOCKED = 4403;
 // Emotes
 // ---------------------------------------------------------------------------
 
-/** Emoji reactions, by id. The app shows `EMOTE_EMOJI[id]`. */
+/** Reactions, by id. The app draws its own face for each. */
 export const EMOTES = ['laugh', 'love', 'wow', 'cry', 'angry', 'clap', 'fire', 'cool'] as const;
 export type Emote = (typeof EMOTES)[number];
-
-/** The emoji for each reaction. */
-export const EMOTE_EMOJI: Record<Emote, string> = {
-  laugh: '😂',
-  love: '😍',
-  wow: '😮',
-  cry: '😢',
-  angry: '😡',
-  clap: '👏',
-  fire: '🔥',
-  cool: '😎',
-};
 
 /** The server drops emotes sent faster than this, per player. */
 export const EMOTE_COOLDOWN_MS = 1500;

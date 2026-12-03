@@ -1,9 +1,10 @@
 import { EMOTES, type Emote } from '@ochno/protocol';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { color, font, radius, space } from '@/design/tokens';
-import { EMOTE_TEXT } from '@/feel/emotes';
+import { EmoteFace } from '@/components/emotes/EmoteFace';
+import { color, radius, space } from '@/design/tokens';
+import { EMOTE_NAME } from '@/feel/emotes';
 
 type Props = {
   visible: boolean;
@@ -23,9 +24,10 @@ export function EmotePicker({ visible, onPick, onClose }: Props) {
               key={emote}
               onPress={() => onPick(emote)}
               accessibilityRole="button"
+              accessibilityLabel={`React: ${EMOTE_NAME[emote]}`}
               style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
             >
-              <Text style={styles.text}>{EMOTE_TEXT[emote]}</Text>
+              <EmoteFace emote={emote} size={52} />
             </Pressable>
           ))}
         </View>
@@ -47,11 +49,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chip: {
-    paddingHorizontal: space.md,
+    width: '22%',
     paddingVertical: space.sm + 2,
-    borderRadius: radius.pill,
+    alignItems: 'center',
+    borderRadius: radius.lg,
     backgroundColor: color.surfaceRaised,
   },
-  pressed: { opacity: 0.7 },
-  text: { color: color.text, fontFamily: font.uiBold, fontSize: 28 },
+  pressed: { backgroundColor: 'rgba(245,185,21,0.35)' },
 });

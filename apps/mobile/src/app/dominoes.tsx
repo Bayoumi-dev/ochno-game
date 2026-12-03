@@ -22,6 +22,7 @@ import { DominoBackground, dominoColor } from '@/components/dominoes/DominoBackg
 import { DominoHand } from '@/components/dominoes/DominoHand';
 import { DominoRoundSheet } from '@/components/dominoes/DominoRoundSheet';
 import { DominoSeat, SEAT_RING, SEAT_WIDTH, Shout } from '@/components/dominoes/DominoSeat';
+import { Reaction } from '@/components/emotes/Reaction';
 import { PlayerSheet, type SheetPlayer } from '@/components/PlayerSheet';
 import { EmojiBar } from '@/components/table/EmojiBar';
 import { EmoteBubble } from '@/components/table/EmoteBubble';
@@ -31,7 +32,6 @@ import { TurnRing, useSecondsLeft } from '@/components/table/TurnClock';
 import { Button } from '@/components/ui';
 import { color, font, radius, space } from '@/design/tokens';
 import { announce } from '@/feel/a11y';
-import { EMOTE_TEXT } from '@/feel/emotes';
 import { DOMINO_HUMAN_ID, OfflineDominoes, type DominoClient } from '@/game/dominoClient';
 import { useOnline } from '@/game/online';
 import { OPENING_DELAY_MS, useDominoes } from '@/game/useDominoes';
@@ -216,8 +216,7 @@ export default function DominoScreen() {
     id === me ? yourAvatar : online ? (seatOf(id)?.avatar ?? null) : botAvatar(id);
   const photoOf = (id: string) => (id === me ? yourPhoto : (seatOf(id)?.photoUrl ?? null));
   const emoteOf = (id: string) => {
-    const e = emotes?.[id];
-    return e ? { text: EMOTE_TEXT[e.emote], n: e.n } : null;
+    return emotes?.[id] ?? null;
   };
   const clockFor = (id: string) =>
     playing && g.clock?.playerId === id && turnId === id && !seatOf(id)?.away
@@ -445,9 +444,7 @@ export default function DominoScreen() {
               photoUrl={yourPhoto}
               size={YOU_RING - 14}
             />
-            {myEmote && (
-              <EmoteBubble key={myEmote.n} text={myEmote.text} name="You" placement="over" big />
-            )}
+            {myEmote && <Reaction key={myEmote.n} emote={myEmote.emote} name="You" />}
             {myChat && !myEmote && (
               <EmoteBubble key={myChat.n} text={myChat.text} name="You" placement="center" />
             )}

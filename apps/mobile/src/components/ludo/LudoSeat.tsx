@@ -1,8 +1,9 @@
 import type { Colour } from '@ochno/ludo';
-import type { AwayReason } from '@ochno/protocol';
+import type { AwayReason, Emote } from '@ochno/protocol';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Avatar } from '@/components/Avatar';
+import { Reaction } from '@/components/emotes/Reaction';
 import { EmoteBubble } from '@/components/table/EmoteBubble';
 import { TurnRing, type ClockProps } from '@/components/table/TurnClock';
 import { color, font } from '@/design/tokens';
@@ -33,7 +34,7 @@ type Props = {
   clock: ClockProps | null;
   own?: boolean;
   dice: SeatDice | null;
-  emote: { text: string; n: number } | null;
+  emote: { emote: Emote; n: number } | null;
   /** The chat line they just wrote. */
   chat?: { text: string; n: number } | null;
   /** They left the match: out of the game. */
@@ -68,9 +69,7 @@ export function LudoSeat(p: Props) {
       <View style={[styles.frame, { borderColor: LUDO_COLOR[p.colour] }, p.left && styles.gone]}>
         <Avatar id={p.id} name={p.name} avatar={p.avatar} photoUrl={p.photoUrl} size={AVATAR - 6} />
       </View>
-      {p.emote && (
-        <EmoteBubble key={p.emote.n} text={p.emote.text} name={p.name} placement="over" big />
-      )}
+      {p.emote && <Reaction key={p.emote.n} emote={p.emote.emote} name={p.name} />}
     </Pressable>
   );
   const text = (

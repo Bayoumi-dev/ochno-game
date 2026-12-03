@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { EmoteFace } from '@/components/emotes/EmoteFace';
 import { Wordmark } from '@/components/Wordmark';
 import { color, font, radius, space } from '@/design/tokens';
 
@@ -58,9 +59,7 @@ export function TopBar({
             accessibilityLabel="React"
             style={({ pressed }) => [styles.menu, pressed && styles.pressed]}
           >
-            <Text maxFontSizeMultiplier={1.3} style={styles.emote}>
-              🙂
-            </Text>
+            <EmoteFace emote="laugh" size={26} />
           </Pressable>
         )}
         <Pressable

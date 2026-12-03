@@ -28,7 +28,6 @@ import { tableColor } from '@/components/table/TableCenter';
 import { TopBar } from '@/components/table/TopBar';
 import { color, font, LARGE_SCREEN_DP, radius, space } from '@/design/tokens';
 import { announce } from '@/feel/a11y';
-import { EMOTE_TEXT } from '@/feel/emotes';
 import { OfflineGame } from '@/game/offlineGame';
 import { useOnline } from '@/game/online';
 import { useGame } from '@/game/store';
@@ -172,8 +171,7 @@ export default function GameScreen() {
   const inAir = g.pending?.sent ? g.pending.card.id : null;
   const hand = inAir ? view.hand.filter((c) => c.id !== inAir) : view.hand;
   const emoteOf = (id: string) => {
-    const e = emotes?.[id];
-    return e ? { text: EMOTE_TEXT[e.emote], n: e.n } : null;
+    return emotes?.[id] ?? null;
   };
   const chatOf = (id: string) => bubbles?.[id] ?? null;
   const seatOf = (id: string) => lobby?.seats.find((s) => s.id === id);

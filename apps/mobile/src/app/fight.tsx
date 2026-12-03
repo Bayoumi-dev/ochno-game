@@ -24,11 +24,11 @@ import { FighterHud, RoundClock } from '@/components/fight/FightHud';
 import { FightPad } from '@/components/fight/FightPad';
 import { FACES, type FighterName } from '@/components/fight/sprites';
 import { EmojiBar } from '@/components/table/EmojiBar';
+import { Reaction } from '@/components/emotes/Reaction';
 import { EmoteBubble } from '@/components/table/EmoteBubble';
 import { MenuSheet } from '@/components/table/MenuSheet';
 import { Button } from '@/components/ui';
 import { color, font, space } from '@/design/tokens';
-import { EMOTE_TEXT } from '@/feel/emotes';
 import { loadFightSounds } from '@/feel/fightSounds';
 import { useMusic } from '@/feel/music';
 import { OfflineFight, type FightClient } from '@/game/fightClient';
@@ -266,7 +266,12 @@ export default function FightScreen() {
                   </Animated.Text>
                 ))}
               {emote && (
-                <EmoteBubble key={`e${emote.n}`} text={EMOTE_TEXT[emote.emote]} name={s.name} big />
+                <Reaction
+                  key={`e${emote.n}`}
+                  emote={emote.emote}
+                  name={s.name}
+                  placement="inline"
+                />
               )}
               {bubble && !emote && (
                 <EmoteBubble key={`b${bubble.n}`} text={bubble.text} name={s.name} />

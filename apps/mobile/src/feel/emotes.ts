@@ -1,7 +1,16 @@
-import { EMOTE_EMOJI, type Emote } from '@ochno/protocol';
+import type { Emote } from '@ochno/protocol';
 
-/** How each reaction looks: its emoji. */
-export const EMOTE_TEXT: Record<Emote, string> = EMOTE_EMOJI;
+/** What each reaction is called, for screen readers. */
+export const EMOTE_NAME: Record<Emote, string> = {
+  laugh: 'Laugh',
+  love: 'Love',
+  wow: 'Wow',
+  cry: 'Cry',
+  angry: 'Angry',
+  clap: 'Clap',
+  fire: 'Fire',
+  cool: 'Cool',
+};
 
-/** How long a bubble stays up. */
-export const EMOTE_SHOW_MS = 2500;
+/** How long a reaction stays up: long enough for the face to act it out once. */
+export const EMOTE_SHOW_MS = 2400;

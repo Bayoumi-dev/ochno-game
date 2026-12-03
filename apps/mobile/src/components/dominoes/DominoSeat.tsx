@@ -1,8 +1,9 @@
-import type { AwayReason } from '@ochno/protocol';
+import type { AwayReason, Emote } from '@ochno/protocol';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeOutUp, ZoomIn } from 'react-native-reanimated';
 
 import { Avatar } from '@/components/Avatar';
+import { Reaction } from '@/components/emotes/Reaction';
 import { EmoteBubble } from '@/components/table/EmoteBubble';
 import { TurnRing, type ClockProps } from '@/components/table/TurnClock';
 import { color, font } from '@/design/tokens';
@@ -24,7 +25,7 @@ type Props = {
   score: number | null;
   isTurn: boolean;
   clock: ClockProps | null;
-  emote: { text: string; n: number } | null;
+  emote: { emote: Emote; n: number } | null;
   chat: { text: string; n: number } | null;
   /** A few words that pop up over them: "Pass", "+10". */
   shout: { text: string; n: number } | null;
@@ -63,9 +64,7 @@ export function DominoSeat(p: Props) {
             </Text>
           </View>
         )}
-        {p.emote && (
-          <EmoteBubble key={p.emote.n} text={p.emote.text} name={p.name} placement="over" big />
-        )}
+        {p.emote && <Reaction key={p.emote.n} emote={p.emote.emote} name={p.name} />}
         {p.shout && <Shout key={p.shout.n} text={p.shout.text} />}
       </Pressable>
       <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={1.2}>
