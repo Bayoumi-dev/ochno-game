@@ -33,14 +33,14 @@ import { z } from 'zod';
  * Bump when a message shape changes incompatibly.
  * The server refuses clients on a different version and the app asks the player to update.
  */
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 
 /** Name of the Colyseus room for private tables, joined by code. */
 export const ROOM_NAME = 'ochno';
 /** Name of the Colyseus room for quick match: public tables that fill with bots. */
 export const QUICK_ROOM_NAME = 'ochno_quick';
 /** The games in the club. Tables, invites and the online list say which one. */
-export const GAMES = ['ochno', 'dominoes', 'ludo', 'fight'] as const;
+export const GAMES = ['ochno', 'dominoes', 'ludo', 'fight', 'catfight'] as const;
 export type GameId = (typeof GAMES)[number];
 export const GameIdSchema = z.enum(GAMES);
 
@@ -52,6 +52,10 @@ export const LUDO_QUICK_ROOM_NAME = 'ludo_quick';
 export const FIGHT_ROOM_NAME = 'fight';
 export const FIGHT_QUICK_ROOM_NAME = 'fight_quick';
 
+/** Cat & Caty fight: the same fight with other characters, at its own tables. */
+export const CATFIGHT_ROOM_NAME = 'catfight';
+export const CATFIGHT_QUICK_ROOM_NAME = 'catfight_quick';
+
 /** Domino rooms: private/public tables and quick match. */
 export const DOMINOES_ROOM_NAME = 'dominoes';
 export const DOMINOES_QUICK_ROOM_NAME = 'dominoes_quick';
@@ -62,6 +66,7 @@ export const GAME_ROOMS: Record<GameId, { private: string; quick: string }> = {
   dominoes: { private: DOMINOES_ROOM_NAME, quick: DOMINOES_QUICK_ROOM_NAME },
   ludo: { private: LUDO_ROOM_NAME, quick: LUDO_QUICK_ROOM_NAME },
   fight: { private: FIGHT_ROOM_NAME, quick: FIGHT_QUICK_ROOM_NAME },
+  catfight: { private: CATFIGHT_ROOM_NAME, quick: CATFIGHT_QUICK_ROOM_NAME },
 };
 
 /** Name of the Colyseus room every app in the menu joins: who's online, and invites. */
@@ -251,7 +256,7 @@ export const ROOM_NAME_MAX_LENGTH = 24;
 /** A table's name in the room list. */
 export const RoomName = oneLine(ROOM_NAME_MAX_LENGTH);
 
-/** Dudu Bubu fight characters: Dudu the brown bear, Bubu the panda. */
+/** The fight's characters: Dudu the brown bear, Bubu the panda (Cat and Caty in the cat fight). */
 export const FighterSchema = z.enum(FIGHTERS) satisfies z.ZodType<Fighter>;
 export type FighterChoice = z.infer<typeof FighterSchema>;
 

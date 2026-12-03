@@ -11,8 +11,11 @@ import {
   type MoveId,
 } from '@ochno/fight';
 
+import type { Cast } from '@/components/fight/sprites';
+
 import { Animator } from './animator';
 import { buildArena, FLOOR_SHADOW, SKY_LOW, SKY_TOP } from './arena';
+import { buildCat } from './cats';
 import { BONE_COUNT, buildCharacter, INK } from './character';
 import { Effects, ORB_LOOK, type OrbStyle } from './effects';
 import {
@@ -112,15 +115,17 @@ export class FightScene {
     private readonly gl: GL,
     private width: number,
     private height: number,
+    cast: Cast = 'bears',
   ) {
     for (let i = 0; i < BONE_COUNT; i++) this.still.set(this.identity, i * 16);
     this.body = bodyProgram(gl);
     this.fx = fxProgram(gl);
     this.sky = skyProgram(gl);
     this.arena = uploadMesh(gl, buildArena(FIGHT_RULES.arenaRadius));
+    const build = cast === 'cats' ? buildCat : buildCharacter;
     this.meshes = {
-      dudu: uploadMesh(gl, buildCharacter('dudu')),
-      bubu: uploadMesh(gl, buildCharacter('bubu')),
+      dudu: uploadMesh(gl, build('dudu')),
+      bubu: uploadMesh(gl, build('bubu')),
     };
     this.quad = skyQuad(gl);
     this.buffer = fxBuffer(gl, this.effects.data.length / FX_STRIDE);

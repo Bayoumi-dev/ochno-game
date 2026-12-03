@@ -3,13 +3,15 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { color, font, space } from '@/design/tokens';
 
-import { FIGHTER_INFO, FRONT, type FighterName } from './sprites';
+import { FIGHTER_INFO, FRONT, type Cast, type FighterName } from './sprites';
 
-/** Two big cards: Dudu or Bubu. */
+/** Two big cards: Dudu or Bubu, or Cat or Caty. */
 export function FighterPicker({
+  cast,
   value,
   onChange,
 }: {
+  cast: Cast;
   value: FighterName;
   onChange: (fighter: FighterName) => void;
 }) {
@@ -17,7 +19,7 @@ export function FighterPicker({
     <View style={styles.row} accessibilityRole="radiogroup">
       {(['dudu', 'bubu'] as const).map((f) => {
         const on = value === f;
-        const info = FIGHTER_INFO[f];
+        const info = FIGHTER_INFO[cast][f];
         return (
           <Pressable
             key={f}
@@ -27,14 +29,14 @@ export function FighterPicker({
             accessibilityLabel={`${info.name}, ${info.strength}`}
             style={({ pressed }) => [
               styles.card,
-              { backgroundColor: f === 'dudu' ? '#E7B48C' : '#2A2C36' },
+              { backgroundColor: info.card },
               on && styles.on,
               pressed && styles.pressed,
             ]}
           >
-            <Image source={FRONT[f]} style={styles.picture} contentFit="contain" />
-            <Text style={[styles.name, f === 'dudu' && styles.dark]}>{info.name}</Text>
-            <Text style={[styles.hint, f === 'dudu' && styles.dark]}>{info.strength}</Text>
+            <Image source={FRONT[cast][f]} style={styles.picture} contentFit="contain" />
+            <Text style={[styles.name, info.dark && styles.dark]}>{info.name}</Text>
+            <Text style={[styles.hint, info.dark && styles.dark]}>{info.strength}</Text>
           </Pressable>
         );
       })}

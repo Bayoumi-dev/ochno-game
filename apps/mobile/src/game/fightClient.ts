@@ -42,13 +42,18 @@ export class OfflineFight implements FightClient {
   private pending: FightEvent[];
   private readonly bot: FightBot;
 
-  constructor(you: Fighter, level: FightBotLevel, seed = Math.floor(Math.random() * 2 ** 31)) {
+  constructor(
+    you: Fighter,
+    level: FightBotLevel,
+    nameOf: (bot: Fighter) => string = (bot) => (bot === 'dudu' ? 'Dudu' : 'Bubu'),
+    seed = Math.floor(Math.random() * 2 ** 31),
+  ) {
     const bot: Fighter = you === 'dudu' ? 'bubu' : 'dudu';
     const { state, events } = createFight({
       seed,
       players: [
         { id: FIGHT_HUMAN_ID, name: 'You', fighter: you },
-        { id: BOT_ID, name: bot === 'dudu' ? 'Dudu' : 'Bubu', fighter: bot },
+        { id: BOT_ID, name: nameOf(bot), fighter: bot },
       ],
     });
     this.state = state;

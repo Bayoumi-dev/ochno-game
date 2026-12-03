@@ -20,7 +20,7 @@ import { Logo } from '@/components/Logo';
 import { OnlineRow } from '@/components/OnlineRow';
 import { Wordmark } from '@/components/Wordmark';
 import { CONTENT_MAX_WIDTH, color, font, radius, space } from '@/design/tokens';
-import { GAME_INFO, playersKey } from '@/game/games';
+import { GAME_INFO, isFight, playersKey } from '@/game/games';
 import { invitePlayer } from '@/game/invites';
 import { useOnline } from '@/game/online';
 import { describeJoinError, OnlineSession } from '@/game/onlineSession';
@@ -37,6 +37,7 @@ const TILE: Record<GameId, [string, string]> = {
   dominoes: ['#A96A3E', '#3A1E0D'],
   ludo: ['#34479A', '#151D45'],
   fight: ['#FF9BB3', '#C2456A'],
+  catfight: ['#8ED3CC', '#2C7C83'],
 };
 
 /** Games Club: pick a game, see who's online, rejoin a table you left. */
@@ -183,10 +184,10 @@ export default function HomeScreen() {
                     styles.tileArt,
                     game === 'ludo' && { right: 64, top: 10 },
                     game === 'dominoes' && { right: 58, top: 8 },
-                    game === 'fight' && { right: 58, top: 16 },
+                    isFight(game) && { right: 58, top: 16 },
                   ]}
                 >
-                  <GameArt game={game} size={game === 'fight' ? 170 : 140} />
+                  <GameArt game={game} size={isFight(game) ? 170 : 140} />
                 </View>
                 <View style={styles.live}>
                   <View style={[styles.liveDot, playing === 0 && styles.liveDotIdle]} />
@@ -195,7 +196,7 @@ export default function HomeScreen() {
                   </Text>
                 </View>
                 <View style={styles.tileText}>
-                  <Wordmark size={game === 'fight' ? 22 : 30} text={GAME_INFO[game].wordmark} />
+                  <Wordmark size={isFight(game) ? 22 : 30} text={GAME_INFO[game].wordmark} />
                   <Text style={styles.tagline}>{GAME_INFO[game].tagline}</Text>
                 </View>
                 <View style={styles.go}>

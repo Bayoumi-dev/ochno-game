@@ -12,6 +12,7 @@ import {
   type FightState,
 } from '@ochno/fight';
 import {
+  CATFIGHT_QUICK_ROOM_NAME,
   FIGHT_QUICK_ROOM_NAME,
   FIGHT_ROOM_NAME,
   LUDO_QUICK_ROOM_NAME,
@@ -252,6 +253,20 @@ describe('Fight server', () => {
       [maya.id, 'bubu'],
       [omar.id, 'dudu'],
     ]);
+  });
+
+  it('the cat fight is the same fight at its own tables', async () => {
+    FightRoom.quickFillMs = 60_000;
+    const maya = new Player('Maya Cat', 'bubu');
+    const omar = new Player('Omar Cat', 'dudu');
+    const sam = new Player('Sam Bear', 'dudu');
+    const bears = await sam.quick();
+    const cats = await maya.quick(CATFIGHT_QUICK_ROOM_NAME);
+    expect(cats).not.toBe(bears);
+    expect(maya.lobby).toMatchObject({ game: 'catfight', mode: 'quick', maxPlayers: 2 });
+    expect(await omar.quick(CATFIGHT_QUICK_ROOM_NAME)).toBe(cats);
+    await until(() => maya.view !== undefined);
+    expect(maya.view!.fighters.map((f) => f.fighter)).toEqual(['bubu', 'dudu']);
   });
 
   it('quick match fills the second seat with a bot, and fight quick tables stay apart', async () => {

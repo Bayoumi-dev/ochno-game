@@ -11,6 +11,11 @@ export const GAME_INFO: Record<GameId, { name: string; wordmark: string; tagline
     wordmark: 'dudu bubu fight',
     tagline: 'Bear vs panda · 1 against 1',
   },
+  catfight: {
+    name: 'Cat & Caty fight',
+    wordmark: 'cat & caty fight',
+    tagline: 'Cat vs cat · 1 against 1',
+  },
 };
 
 export function gameName(game: GameId | null | undefined): string {
@@ -23,6 +28,7 @@ const SCREENS = {
   dominoes: '/dominoes',
   ludo: '/ludo',
   fight: '/fight',
+  catfight: '/catfight',
 } as const satisfies Record<GameId, string>;
 
 export function gameScreen(game: GameId | null | undefined) {
@@ -46,8 +52,15 @@ export const DOMINO_TABLE_KEY = 'dominoes.table';
 /** Set once the player has seen how to play dominoes. */
 export const DOMINO_HELP_KEY = 'dominoes.help';
 
-/** Where your Dudu Bubu fight character is saved. */
-export const FIGHTER_KEY = 'fight.fighter';
+/** The games that are a fight: the same game with other characters. */
+export function isFight(game: GameId | null | undefined): game is 'fight' | 'catfight' {
+  return game === 'fight' || game === 'catfight';
+}
+
+/** Where your character in a fight is saved. */
+export function fighterKey(game: GameId): string {
+  return `${game}.fighter`;
+}
 /** Set once the player has seen how to fight. */
 export const FIGHT_HELP_KEY = 'ochno.fight.help';
 

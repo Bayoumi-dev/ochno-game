@@ -97,14 +97,14 @@ const LOOKS: Record<Fighter, Look> = {
   },
 };
 
-const HEAD: { center: Vec3; r: Vec3; power: number } = {
+export const HEAD: { center: Vec3; r: Vec3; power: number } = {
   center: [0, 1.39, 0],
   r: [0.45, 0.375, 0.38],
   power: 0.88,
 };
 
 /** How far forward the face surface is at (x, y). */
-function faceZ(x: number, y: number): number {
+export function faceZ(x: number, y: number): number {
   const p = 2 / HEAD.power;
   const ux = Math.abs(x - HEAD.center[0]) / HEAD.r[0];
   const uy = Math.abs(y - HEAD.center[1]) / HEAD.r[1];
@@ -113,7 +113,7 @@ function faceZ(x: number, y: number): number {
 }
 
 /** Blends from one bone to the next around a joint, so limbs bend without a seam. */
-function joint(upper: number, lower: number, at: number, soft: number): Skin {
+export function joint(upper: number, lower: number, at: number, soft: number): Skin {
   return (y) => ({ a: upper, b: lower, w: smooth((at + soft - y) / (2 * soft)) });
 }
 

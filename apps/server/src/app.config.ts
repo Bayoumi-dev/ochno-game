@@ -1,5 +1,7 @@
 import config from '@colyseus/tools';
 import {
+  CATFIGHT_QUICK_ROOM_NAME,
+  CATFIGHT_ROOM_NAME,
   DOMINOES_QUICK_ROOM_NAME,
   DOMINOES_ROOM_NAME,
   FIGHT_QUICK_ROOM_NAME,
@@ -34,6 +36,9 @@ export default config({
     // Dudu Bubu fight: always two seats.
     [FIGHT_ROOM_NAME]: defineRoom(FightRoom),
     [FIGHT_QUICK_ROOM_NAME]: defineRoom(FightRoom).filterBy(['maxClients']),
+    // Cat & Caty fight: the same fight at its own tables.
+    [CATFIGHT_ROOM_NAME]: defineRoom(FightRoom),
+    [CATFIGHT_QUICK_ROOM_NAME]: defineRoom(FightRoom).filterBy(['maxClients']),
     [PRESENCE_ROOM_NAME]: defineRoom(PresenceRoom),
   },
   routes,

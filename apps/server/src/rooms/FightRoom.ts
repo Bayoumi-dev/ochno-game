@@ -17,6 +17,8 @@ import {
 import {
   EMOTE_COOLDOWN_MS,
   errorMessage,
+  CATFIGHT_QUICK_ROOM_NAME,
+  CATFIGHT_ROOM_NAME,
   FIGHT_QUICK_ROOM_NAME,
   FIGHT_TICK_MS,
   FightInputMessage,
@@ -90,7 +92,7 @@ type PlayerInputs = {
 type AuthResult = JoinOptions & { userId: string; photoUrl: string | null };
 
 /**
- * One Dudu Bubu fight table. Joins, lobby, chat, quick match and rematches work like a Ludo
+ * One Dudu Bubu (or Cat & Caty) fight table. Joins, lobby, chat, quick match and rematches work like a Ludo
  * table (LudoRoom); the match itself runs in real time, 60 frames a second: phones send what
  * their player did in each frame, and every FIGHT_TICK_MS the server plays the frames due
  * and sends everyone the fight.
@@ -111,6 +113,8 @@ export class FightRoom extends Room {
   override maxClients = FIGHT_SEATS;
   override maxMessagesPerSecond = MAX_FIGHT_MESSAGES_PER_SECOND;
 
+  /** Dudu Bubu fight, or the same fight with the cats. */
+  private gameId: 'fight' | 'catfight' = 'fight';
   mode: TableMode = 'private';
   visibility: Visibility = 'private';
   private customName: string | null = null;
@@ -142,7 +146,10 @@ export class FightRoom extends Room {
   private matchStartedAt = new Date();
 
   override async onCreate(options?: unknown) {
-    this.mode = this.roomName === FIGHT_QUICK_ROOM_NAME ? 'quick' : 'private';
+    const quick: string[] = [FIGHT_QUICK_ROOM_NAME, CATFIGHT_QUICK_ROOM_NAME];
+    const cats: string[] = [CATFIGHT_ROOM_NAME, CATFIGHT_QUICK_ROOM_NAME];
+    this.mode = quick.includes(this.roomName) ? 'quick' : 'private';
+    this.gameId = cats.includes(this.roomName) ? 'catfight' : 'fight';
     const settings = tableSettings(options, this.mode);
     this.maxClients = FIGHT_SEATS;
     this.visibility = settings.visibility;
@@ -656,7 +663,7 @@ export class FightRoom extends Room {
 
   private log(event: string, seat: Seat | undefined) {
     logger.info(
-      `[fight ${this.roomId}] ${event}${seat ? ` ${seat.name} (${seat.sessionId})` : ''}`,
+      `[${this.gameId} ${this.roomId}] ${event}${seat ? ` ${seat.name} (${seat.sessionId})` : ''}`,
     );
   }
 
@@ -666,7 +673,7 @@ export class FightRoom extends Room {
 
   lobbyState(): LobbyState {
     return {
-      game: 'fight',
+      game: this.gameId,
       goal: null,
       domino: null,
       code: this.roomId,

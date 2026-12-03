@@ -12,6 +12,11 @@ export const rigid = (bone: number): Skin => {
   return () => skin;
 };
 
+/** One colour, or a colour for each place on the shape (stripes, patches). */
+export type Paint = Vec3 | ((p: Vec3) => Vec3);
+
+const paintAt = (paint: Paint, p: Vec3): Vec3 => (typeof paint === 'function' ? paint(p) : paint);
+
 export type ShapeOptions = {
   /** Whether the shape gets a dark outline. Off for small details like eyes. */
   outline?: boolean;
@@ -35,7 +40,7 @@ export class MeshBuilder {
     return this.vertices.length / STRIDE;
   }
 
-  ellipsoid(center: Vec3, r: Vec3, color: Vec3, bone: number, opts: ShapeOptions = {}): this {
+  ellipsoid(center: Vec3, r: Vec3, color: Paint, bone: number, opts: ShapeOptions = {}): this {
     const { outline = true, segments = 14, rings = 10, power = 1, tilt = 0, pitch = 0 } = opts;
     const start = this.count;
     const pow = (v: number) => Math.sign(v) * Math.abs(v) ** power;
@@ -61,13 +66,8 @@ export class MeshBuilder {
         const ny = uy / r[1];
         const nz = uz / r[2];
         const nl = Math.hypot(nx, ny, nz) || 1;
-        this.vertex(
-          [center[0] + p[0], center[1] + p[1], center[2] + p[2]],
-          turn([nx / nl, ny / nl, nz / nl]),
-          color,
-          skin,
-          outline,
-        );
+        const at: Vec3 = [center[0] + p[0], center[1] + p[1], center[2] + p[2]];
+        this.vertex(at, turn([nx / nl, ny / nl, nz / nl]), paintAt(color, at), skin, outline);
       }
     }
     this.grid(start, rings, segments);
@@ -78,8 +78,8 @@ export class MeshBuilder {
   tube(
     x: number,
     z: number,
-    profile: readonly { y: number; r: number; rz?: number; z?: number }[],
-    color: Vec3,
+    profile: readonly { y: number; r: number; rz?: number; x?: number; z?: number }[],
+    color: Paint,
     skin: Skin,
     { outline = true, segments = 12 }: ShapeOptions = {},
   ): this {
@@ -95,13 +95,8 @@ export class MeshBuilder {
         const u = (j / segments) * Math.PI * 2;
         const cx = Math.cos(u);
         const cz = Math.sin(u);
-        this.vertex(
-          [x + cx * k.r, k.y, z + (k.z ?? 0) + cz * (k.rz ?? k.r)],
-          [cx / l, slope / l, cz / l],
-          color,
-          skin(k.y),
-          outline,
-        );
+        const at: Vec3 = [x + (k.x ?? 0) + cx * k.r, k.y, z + (k.z ?? 0) + cz * (k.rz ?? k.r)];
+        this.vertex(at, [cx / l, slope / l, cz / l], paintAt(color, at), skin(k.y), outline);
       }
     });
     this.grid(start, last, segments);
@@ -109,8 +104,8 @@ export class MeshBuilder {
       const k = profile[end]!;
       const up = end === 0 ? 1 : -1;
       const tip = this.count;
-      const at: Vec3 = [x, k.y + up * k.r * 0.25, z + (k.z ?? 0)];
-      this.vertex(at, [0, up, 0], color, skin(k.y), outline);
+      const at: Vec3 = [x + (k.x ?? 0), k.y + up * k.r * 0.25, z + (k.z ?? 0)];
+      this.vertex(at, [0, up, 0], paintAt(color, at), skin(k.y), outline);
       const ring = start + end * (segments + 1);
       for (let j = 0; j < segments; j++) {
         if (up > 0) this.indices.push(tip, ring + j + 1, ring + j);
