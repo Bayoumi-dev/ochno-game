@@ -14,6 +14,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AVATARS } from '@/components/Avatar';
+import { ChatSheet } from '@/components/ChatSheet';
 import { PlayerSheet, type SheetPlayer } from '@/components/PlayerSheet';
 import { EmotePicker } from '@/components/table/EmotePicker';
 import { Felt } from '@/components/table/Felt';
@@ -32,7 +33,7 @@ import { OfflineGame } from '@/game/offlineGame';
 import { useOnline } from '@/game/online';
 import { useGame } from '@/game/store';
 import { matchHint, opponentsInOrder, turnPrompt } from '@/game/text';
-import { loadAvatar } from '@/net/identity';
+import { loadAvatar, loadPhotoUrl } from '@/net/identity';
 
 const noop = () => undefined;
 
@@ -46,6 +47,8 @@ function newOfflineGame(level: BotLevel, seats: number, yourAvatar: number) {
   return new OfflineGame({
     bots: picked.map(({ name }) => ({ id: name.toLowerCase(), name, level })),
     turnMs: TURN_SECONDS * 1000,
+    // One round is the whole game: the first to empty their hand wins.
+    rules: { singleRound: true },
   });
 }
 
@@ -84,6 +87,10 @@ export default function GameScreen() {
   const reconnecting = useOnline((s) => online && Boolean(s.snapshot?.reconnecting));
   const lobby = useOnline((s) => (online ? (s.snapshot?.lobby ?? null) : null));
   const emotes = useOnline((s) => (online ? s.snapshot?.emotes : undefined));
+  const bubbles = useOnline((s) => (online ? s.snapshot?.bubbles : undefined));
+  const unread = useOnline((s) => (online ? (s.snapshot?.unread ?? 0) : 0));
+  const [chatOpen, setChatOpen] = useState(false);
+  const [yourPhoto, setYourPhoto] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [sheetPlayer, setSheetPlayer] = useState<SheetPlayer | null>(null);
@@ -92,6 +99,7 @@ export default function GameScreen() {
 
   useEffect(() => {
     void loadAvatar().then(setYourAvatar);
+    void loadPhotoUrl().then(setYourPhoto);
   }, []);
 
   useEffect(() => {
@@ -167,6 +175,7 @@ export default function GameScreen() {
     const e = emotes?.[id];
     return e ? { text: EMOTE_TEXT[e.emote], n: e.n } : null;
   };
+  const chatOf = (id: string) => bubbles?.[id] ?? null;
   const seatOf = (id: string) => lobby?.seats.find((s) => s.id === id);
   const mySeat = view.you ? seatOf(view.you) : undefined;
   // While a bot plays for you, your cards wait until you tap "I'm back".
@@ -223,10 +232,11 @@ export default function GameScreen() {
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
       <Felt />
       <TopBar
-        round={view.round}
-        points={me?.score ?? 0}
+        meta={view.rules.singleRound ? undefined : `Round ${view.round} · ${me?.score ?? 0} pts`}
         onMenu={openMenu}
         onEmote={online ? () => setPickerOpen(true) : undefined}
+        onChat={online ? () => setChatOpen(true) : undefined}
+        unread={unread}
       />
       {reconnecting && (
         <View style={styles.banner} accessibilityLiveRegion="polite">
@@ -268,6 +278,9 @@ export default function GameScreen() {
             id: p.id,
             player: p,
             avatar: online ? (seatOf(p.id)?.avatar ?? null) : botAvatar(p.id),
+            photoUrl: seatOf(p.id)?.photoUrl ?? null,
+            left: seatOf(p.id)?.left ?? false,
+            chat: chatOf(p.id),
             isTurn: playing && view.turnPlayerId === p.id,
             clock: clockFor(p.id),
             away: seatOf(p.id)?.away ?? null,
@@ -280,6 +293,8 @@ export default function GameScreen() {
           }))}
           you={{
             avatar: yourAvatar,
+            photoUrl: yourPhoto,
+            chat: view.you ? chatOf(view.you) : null,
             isTurn: playing && view.turnPlayerId === view.you,
             clock: view.you ? clockFor(view.you) : null,
             emote: view.you ? emoteOf(view.you) : null,
@@ -388,6 +403,13 @@ export default function GameScreen() {
       )}
       {online && (
         <EmotePicker visible={pickerOpen} onPick={pickEmote} onClose={() => setPickerOpen(false)} />
+      )}
+      {online && (
+        <ChatSheet
+          visible={chatOpen}
+          onClose={() => setChatOpen(false)}
+          seats={lobby?.seats ?? []}
+        />
       )}
     </SafeAreaView>
   );

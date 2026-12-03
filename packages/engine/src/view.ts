@@ -12,6 +12,8 @@ export type PlayerSummary = {
   calledOchno: boolean;
   /** Down to one card without calling: others can catch them right now. */
   catchable: boolean;
+  /** Left the match (forfeited): out of the game, with no cards and no turns. */
+  left: boolean;
 };
 
 /**
@@ -77,6 +79,7 @@ export function viewFor(state: GameState, viewer: PlayerId | null): PlayerView {
       score: state.scores[p.id] ?? 0,
       calledOchno: r.ochnoCalled.includes(p.id),
       catchable: r.ochnoVulnerable === p.id,
+      left: state.out.includes(p.id),
     })),
     dealerId: state.players[r.dealer]!.id,
     turnPlayerId,

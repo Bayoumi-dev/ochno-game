@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Ochno",
+    "name": "Games Club",
     "slug": "ochno",
     "version": "0.1.0",
     "orientation": "portrait",
@@ -24,7 +24,7 @@
         {
           "backgroundColor": "#0E0F14",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 150
         }
       ],
       [
@@ -36,6 +36,14 @@
         }
       ],
       "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Games Club uses your photos so you can pick a profile picture.",
+          "cameraPermission": "Games Club uses the camera so you can take a profile picture.",
+          "microphonePermission": false
+        }
+      ],
       "@sentry/react-native"
     ],
     "experiments": {

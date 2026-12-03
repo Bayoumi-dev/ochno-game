@@ -1,0 +1,20 @@
+{
+  "name": "@ochno/fight",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pure, deterministic real-time fighting rules (Dudu vs Bubu) shared by the app and the server.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ochno/engine": "workspace:*"
+  }
+}

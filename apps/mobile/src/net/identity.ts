@@ -209,7 +209,7 @@ export async function resetIdentity(): Promise<void> {
       .auth.signOut({ scope: 'local' })
       .catch(() => undefined);
   }
-  await AsyncStorage.multiRemove([DEV_TOKEN_KEY, NAME_KEY, AVATAR_KEY]);
+  await AsyncStorage.multiRemove([DEV_TOKEN_KEY, NAME_KEY, AVATAR_KEY, PHOTO_KEY]);
 }
 
 /**
@@ -238,6 +238,18 @@ export async function loadAvatar(): Promise<number> {
 
 export async function saveAvatar(avatar: number): Promise<void> {
   await AsyncStorage.setItem(AVATAR_KEY, String(avatar));
+}
+
+const PHOTO_KEY = 'ochno.photoUrl';
+
+/** Your own photo's URL (uploaded from the profile), or null when you use a picture. */
+export async function loadPhotoUrl(): Promise<string | null> {
+  return AsyncStorage.getItem(PHOTO_KEY);
+}
+
+export async function savePhotoUrl(url: string | null): Promise<void> {
+  if (url) await AsyncStorage.setItem(PHOTO_KEY, url);
+  else await AsyncStorage.removeItem(PHOTO_KEY);
 }
 
 /** True for the automatic "Guest1234" names. */

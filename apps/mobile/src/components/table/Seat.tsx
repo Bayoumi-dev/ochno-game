@@ -47,12 +47,18 @@ export function seatMetrics(large: boolean) {
 export type SeatMetrics = ReturnType<typeof seatMetrics>;
 
 /** Kept short: seats are narrow. A bot plays for all of these. */
-const AWAY_TEXT: Record<AwayReason, string> = { idle: 'away', offline: 'offline', left: 'left' };
+const AWAY_TEXT: Record<AwayReason, string> = { idle: 'away', offline: 'offline' };
 
 export type OpponentSeatProps = {
   player: PlayerSummary;
   /** Their profile picture, when known. */
   avatar?: number | null;
+  /** Their own photo, when they uploaded one. */
+  photoUrl?: string | null;
+  /** Online: they left the match (out of the game). */
+  left?: boolean;
+  /** Online: the chat line they just wrote. */
+  chat?: { text: string; n: number } | null;
   isTurn: boolean;
   /** Their running turn clock (people only; a bot's turn has none). */
   clock: ClockProps | null;
@@ -74,6 +80,9 @@ export type OpponentSeatProps = {
 export function OpponentSeat({
   player,
   avatar,
+  photoUrl,
+  left = false,
+  chat,
   isTurn,
   clock,
   away,
@@ -83,14 +92,14 @@ export function OpponentSeat({
   m,
 }: OpponentSeatProps & { m: SeatMetrics }) {
   const lastCard = player.cardCount === 1;
-  const dimmed = Boolean(away) || !connected;
-  const awayText = away ? AWAY_TEXT[away] : !connected ? 'offline' : null;
+  const dimmed = left || Boolean(away) || !connected;
+  const awayText = left ? 'left' : away ? AWAY_TEXT[away] : !connected ? 'offline' : null;
   const tint = player.catchable ? color.ember : lastCard ? color.volt : null;
   const cards = lastCard ? '1 card!' : `${player.cardCount} cards`;
   const label = [
     player.name,
     player.catchable ? `${cards}, catch them!` : cards,
-    away ? 'a bot is playing for them' : !connected ? 'offline' : null,
+    left ? 'left the game' : away ? 'a bot is playing for them' : !connected ? 'offline' : null,
     isTurn ? 'playing now' : null,
   ]
     .filter(Boolean)
@@ -115,10 +124,14 @@ export function OpponentSeat({
               id={player.id}
               name={player.name}
               avatar={avatar}
+              photoUrl={photoUrl}
               size={m.avatar}
               style={dimmed && styles.dimmed}
             />
           </View>
+          {emote && (
+            <EmoteBubble key={emote.n} text={emote.text} name={player.name} placement="over" big />
+          )}
           <View
             style={[
               styles.count,
@@ -142,7 +155,7 @@ export function OpponentSeat({
           <Backs count={player.cardCount} />
         )}
       </Pressable>
-      {emote && <EmoteBubble key={emote.n} text={emote.text} name={player.name} />}
+      {chat && <EmoteBubble key={chat.n} text={chat.text} name={player.name} />}
     </View>
   );
 }
@@ -153,9 +166,13 @@ type YouSeatProps = {
   m: SeatMetrics;
   /** Your profile picture. */
   avatar?: number | null;
+  /** Your own photo. */
+  photoUrl?: string | null;
   isTurn: boolean;
   clock: ClockProps | null;
   emote: { text: string; n: number } | null;
+  /** The chat line you just wrote. */
+  chat?: { text: string; n: number } | null;
   /** Left of your avatar, e.g. Pass after drawing a playable card. */
   side: Pill | null;
   /** Right of your avatar: "Ochno!" or a catch, only while you can. */
@@ -163,7 +180,17 @@ type YouSeatProps = {
 };
 
 /** Your place at the bottom of the table, with the moves that aren't cards beside it. */
-export function YouSeat({ m, avatar, isTurn, clock, emote, side, shout }: YouSeatProps) {
+export function YouSeat({
+  m,
+  avatar,
+  photoUrl,
+  isTurn,
+  clock,
+  emote,
+  chat,
+  side,
+  shout,
+}: YouSeatProps) {
   return (
     <View style={[styles.youRow, { height: m.youRing }]}>
       <View style={[styles.slot, styles.slotLeft]}>
@@ -184,8 +211,16 @@ export function YouSeat({ m, avatar, isTurn, clock, emote, side, shout }: YouSea
       </View>
       <View style={{ width: m.youRing, height: m.youRing }}>
         {isTurn && <TurnRing size={m.youRing} clock={clock} own />}
-        <YouAvatar m={m} avatar={avatar ?? null} clock={isTurn ? clock : null} />
-        {emote && <EmoteBubble key={emote.n} text={emote.text} name="You" placement="center" />}
+        <YouAvatar
+          m={m}
+          avatar={avatar ?? null}
+          photoUrl={photoUrl ?? null}
+          clock={isTurn ? clock : null}
+        />
+        {emote && <EmoteBubble key={emote.n} text={emote.text} name="You" placement="over" big />}
+        {chat && !emote && (
+          <EmoteBubble key={chat.n} text={chat.text} name="You" placement="center" />
+        )}
       </View>
       <View style={[styles.slot, styles.slotRight]}>{shout && <ShoutPill pill={shout} />}</View>
     </View>
@@ -199,10 +234,12 @@ const YOU_INK = '#412402';
 function YouAvatar({
   m,
   avatar,
+  photoUrl,
   clock,
 }: {
   m: SeatMetrics;
   avatar: number | null;
+  photoUrl: string | null;
   clock: ClockProps | null;
 }) {
   const seconds = useSecondsLeft(clock?.deadline ?? null);
@@ -212,8 +249,8 @@ function YouAvatar({
       accessible
       accessibilityLabel={clock ? `You, ${seconds} seconds left in your turn` : 'You'}
     >
-      {avatar !== null ? (
-        <Avatar id="you" name="You" avatar={avatar} size={m.youAvatar} />
+      {avatar !== null || photoUrl ? (
+        <Avatar id="you" name="You" avatar={avatar} photoUrl={photoUrl} size={m.youAvatar} />
       ) : (
         <View
           style={[

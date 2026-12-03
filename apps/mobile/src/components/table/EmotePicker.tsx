@@ -11,7 +11,7 @@ type Props = {
   onClose: () => void;
 };
 
-/** The preset reactions, dropped down under the top bar. */
+/** The emoji reactions, dropped down under the top bar. */
 export function EmotePicker({ visible, onPick, onClose }: Props) {
   const insets = useSafeAreaInsets();
   return (
@@ -53,5 +53,5 @@ const styles = StyleSheet.create({
     backgroundColor: color.surfaceRaised,
   },
   pressed: { opacity: 0.7 },
-  text: { color: color.text, fontFamily: font.uiBold, fontSize: 16 },
+  text: { color: color.text, fontFamily: font.uiBold, fontSize: 28 },
 });

@@ -61,6 +61,13 @@ def save(name: str, samples: np.ndarray, gain: float) -> None:
         w.writeframes(data)
 
 
+def sweep(f0: float, f1: float, seconds: float, decay: float) -> np.ndarray:
+    """A tone sliding from one pitch to another."""
+    x = t(seconds)
+    freq = f1 + (f0 - f1) * np.exp(-x / (seconds * 0.22))
+    return np.sin(2 * np.pi * np.cumsum(freq) / RATE) * env(x, 0.002, decay)
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
 
@@ -114,6 +121,7 @@ def main() -> None:
 
     # The turn clock is running out.
     save("tick", tone(1760, 0.04, 0.008, (1.0,)), 0.3)
+
 
     print(f"Wrote {len(list(OUT.glob('*.wav')))} sounds to {OUT}")
 

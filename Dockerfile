@@ -9,6 +9,8 @@ COPY apps/server/package.json apps/server/
 COPY apps/mobile/package.json apps/mobile/
 COPY packages/engine/package.json packages/engine/
 COPY packages/protocol/package.json packages/protocol/
+COPY packages/ludo/package.json packages/ludo/
+COPY packages/fight/package.json packages/fight/
 RUN pnpm install --frozen-lockfile --prod --filter "@ochno/server..."
 
 FROM node:22-slim
@@ -23,6 +25,8 @@ COPY --from=deps /app/packages ./packages
 COPY package.json pnpm-workspace.yaml ./
 COPY packages/engine packages/engine
 COPY packages/protocol packages/protocol
+COPY packages/ludo packages/ludo
+COPY packages/fight packages/fight
 COPY apps/server/package.json apps/server/
 COPY apps/server/src apps/server/src
 COPY apps/server/tsconfig.json apps/server/

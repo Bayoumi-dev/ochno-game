@@ -6,16 +6,44 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useSecondsLeft } from '@/components/table/TurnClock';
 import { Avatar } from '@/components/Avatar';
+import { ChatSheet } from '@/components/ChatSheet';
 import { OnlineRow } from '@/components/OnlineRow';
 import { PlayerSheet, type SheetPlayer } from '@/components/PlayerSheet';
 import { BackLink, Button, SectionLabel, ToggleRow } from '@/components/ui';
 import { CONTENT_MAX_WIDTH, color, font, radius, space } from '@/design/tokens';
+import { useMusic } from '@/feel/music';
+import { gameName, gameScreen } from '@/game/games';
 import { invitePlayer } from '@/game/invites';
 import { useOnline } from '@/game/online';
 import { usePresence } from '@/game/presence';
 import { inviteMessage } from '@/net/invite';
 
 const LEVELS = ['easy', 'normal', 'hard'] as const;
+
+/** A chat button in the corner of the lobby, with the count of unread lines. */
+function LobbyChat({ seats }: { seats: SeatInfo[] }) {
+  const [open, setOpen] = useState(false);
+  const unread = useOnline((s) => s.snapshot?.unread ?? 0);
+  return (
+    <>
+      <Pressable
+        onPress={() => setOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel={unread ? `Chat, ${unread} new` : 'Chat'}
+        style={({ pressed }) => [styles.chatButton, pressed && styles.pressed]}
+      >
+        <Text style={styles.chatIcon}>💬</Text>
+        <Text style={styles.chatText}>Chat</Text>
+        {unread > 0 && (
+          <View style={styles.chatBadge}>
+            <Text style={styles.chatBadgeText}>{unread > 9 ? '9+' : unread}</Text>
+          </View>
+        )}
+      </Pressable>
+      <ChatSheet visible={open} onClose={() => setOpen(false)} seats={seats} />
+    </>
+  );
+}
 
 /** Waiting room: share the code, see who's in, and (host) start the game. */
 export default function Lobby() {
@@ -36,10 +64,12 @@ export default function Lobby() {
   const canStart = isHost && (humans >= 2 || fillWithBots);
 
   // Everyone moves to the table when the host deals.
+  const game = lobby?.game ?? 'ochno';
+  useMusic(game === 'fight' ? 'fightMenu' : null);
   useEffect(() => {
     if (lobby?.status === 'playing')
-      router.replace({ pathname: '/game', params: { mode: 'online' } });
-  }, [lobby?.status]);
+      router.replace({ pathname: gameScreen(game), params: { mode: 'online' } });
+  }, [lobby?.status, game]);
 
   useEffect(() => {
     if (!session) router.replace('/');
@@ -83,7 +113,7 @@ export default function Lobby() {
         <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
           <BackLink onPress={leave} label="Cancel" style={styles.back} />
           <Text style={styles.title} accessibilityRole="header">
-            Finding players…
+            {`Finding ${gameName(game)} players…`}
           </Text>
           <FillCountdown deadline={snapshot.fillDeadline} />
           <SectionLabel>{`PLAYERS ${seats.length}/${lobby.maxPlayers}`}</SectionLabel>
@@ -94,6 +124,7 @@ export default function Lobby() {
             emptyText="Bot joins if nobody comes"
           />
         </ScrollView>
+        <LobbyChat seats={seats} />
       </SafeAreaView>
     );
   }
@@ -103,7 +134,7 @@ export default function Lobby() {
       <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
         <BackLink onPress={leave} label="Leave table" style={styles.back} />
 
-        <SectionLabel>TABLE CODE</SectionLabel>
+        <SectionLabel>{`${gameName(game).toUpperCase()}${lobby.goal ? ` · ${lobby.goal} GOALS` : ''} · TABLE CODE`}</SectionLabel>
         <View style={styles.codeRow}>
           <Text
             style={styles.code}
@@ -141,7 +172,7 @@ export default function Lobby() {
                 sent={sent[p.id]}
                 onInvite={() => {
                   setInviteError(null);
-                  invitePlayer(p.id, lobby.maxPlayers).catch((e: unknown) =>
+                  invitePlayer(p.id, lobby.maxPlayers, game).catch((e: unknown) =>
                     setInviteError(e instanceof Error ? e.message : 'Could not invite.'),
                   );
                 }}
@@ -176,17 +207,21 @@ export default function Lobby() {
                 ))}
               </View>
             )}
-            <ToggleRow
-              label="Stack +2 and +4"
-              hint="Answer a draw card with another and pass it on"
-              value={stackDraws}
-              onChange={setStackDraws}
-            />
-            <ToggleRow
-              label="Draw until you can play"
-              value={drawUntilPlayable}
-              onChange={setDrawUntilPlayable}
-            />
+            {game === 'ochno' && (
+              <>
+                <ToggleRow
+                  label="Stack +2 and +4"
+                  hint="Answer a draw card with another and pass it on"
+                  value={stackDraws}
+                  onChange={setStackDraws}
+                />
+                <ToggleRow
+                  label="Draw until you can play"
+                  value={drawUntilPlayable}
+                  onChange={setDrawUntilPlayable}
+                />
+              </>
+            )}
           </View>
         ) : (
           <Text
@@ -204,12 +239,19 @@ export default function Lobby() {
             variant="volt"
             disabled={!canStart}
             onPress={() =>
-              session.start({ fillWithBots, botLevel, rules: { stackDraws, drawUntilPlayable } })
+              game !== 'ochno'
+                ? session.start({ fillWithBots, botLevel })
+                : session.start({
+                    fillWithBots,
+                    botLevel,
+                    rules: { stackDraws, drawUntilPlayable },
+                  })
             }
           />
           {!canStart && <Text style={styles.footerHint}>Wait for a friend, or turn on bots.</Text>}
         </View>
       )}
+      <LobbyChat seats={seats} />
     </SafeAreaView>
   );
 }
@@ -247,7 +289,13 @@ function Seats({
           >
             {seat ? (
               <>
-                <Avatar id={seat.id} name={seat.name} avatar={seat.avatar} size={36} />
+                <Avatar
+                  id={seat.id}
+                  name={seat.name}
+                  avatar={seat.avatar}
+                  photoUrl={seat.photoUrl}
+                  size={36}
+                />
                 <Text style={styles.seatName}>
                   {seat.name}
                   {seat.id === you ? ' (you)' : ''}
@@ -278,6 +326,31 @@ function FillCountdown({ deadline }: { deadline: number | null }) {
 }
 
 const styles = StyleSheet.create({
+  chatButton: {
+    position: 'absolute',
+    right: space.lg,
+    bottom: 120,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: space.md,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: color.surfaceRaised,
+    elevation: 6,
+  },
+  chatIcon: { fontSize: 18 },
+  chatText: { color: color.text, fontFamily: font.uiBold, fontSize: 15 },
+  chatBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 5,
+    backgroundColor: color.ember,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatBadgeText: { color: color.white, fontFamily: font.uiBold, fontSize: 11 },
   screen: { flex: 1, backgroundColor: color.ink },
   invites: { gap: space.sm },
   flex: { flex: 1 },

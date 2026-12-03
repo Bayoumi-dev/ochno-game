@@ -17,6 +17,8 @@
     "@colyseus/tools": "^0.18.11",
     "@electric-sql/pglite": "^0.6.0",
     "@ochno/engine": "workspace:*",
+    "@ochno/fight": "workspace:*",
+    "@ochno/ludo": "workspace:*",
     "@ochno/protocol": "workspace:*",
     "@sentry/node": "^11.20.0",
     "colyseus": "^0.18.12",

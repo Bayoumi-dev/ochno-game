@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   errorMessage,
+  FIGHT_MAX_INPUT_FRAMES,
+  FightInputMessage,
   isRoomCode,
   JoinOptions,
   LobbyMessages,
@@ -107,5 +109,25 @@ describe('LobbyMessages', () => {
     });
     expect(ok.success).toBe(true);
     expect(LobbyMessages.start.safeParse({ fillWithBots: true }).success).toBe(false);
+  });
+});
+
+describe('fight', () => {
+  it('takes frames of input and drops nonsense', () => {
+    const ok = (m: unknown) => FightInputMessage.safeParse(m).success;
+    expect(ok({ n: 1, frames: [[100, -50, 0, -1]] })).toBe(true);
+    expect(ok({ n: 1, frames: [] })).toBe(false);
+    expect(ok({ n: 0, frames: [[0, 0, 0, 0]] })).toBe(false);
+    expect(ok({ n: 1, frames: [[101, 0, 0, 0]] })).toBe(false);
+    expect(ok({ n: 1, frames: [[0, 0, 0, 99]] })).toBe(false);
+    expect(ok({ n: 1, frames: [[0.5, 0, 0, 0]] })).toBe(false);
+    const many = Array.from({ length: FIGHT_MAX_INPUT_FRAMES + 1 }, () => [0, 0, 0, -1]);
+    expect(ok({ n: 1, frames: many })).toBe(false);
+  });
+
+  it('takes the fighter choice in the join options', () => {
+    const join = { protocolVersion: PROTOCOL_VERSION, displayName: 'Maya' };
+    expect(JoinOptions.parse({ ...join, fighter: 'bubu' }).fighter).toBe('bubu');
+    expect(JoinOptions.safeParse({ ...join, fighter: 'panda' }).success).toBe(false);
   });
 });

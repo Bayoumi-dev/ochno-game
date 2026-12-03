@@ -10,6 +10,7 @@ import Animated, {
 import { Avatar } from '@/components/Avatar';
 import { CONTENT_MAX_WIDTH, color, font, radius, space } from '@/design/tokens';
 import { announce } from '@/feel/a11y';
+import { gameName } from '@/game/games';
 import { acceptInvite } from '@/game/invites';
 import { describeJoinError } from '@/game/onlineSession';
 import { usePresence } from '@/game/presence';
@@ -24,7 +25,7 @@ export function InviteSheet({ hidden }: { hidden: boolean }) {
 
   useEffect(() => {
     if (!invite) return;
-    announce(`${invite.from.name} invites you to play`);
+    announce(`${invite.from.name} invites you to play ${gameName(invite.game)}`);
     const remaining = Math.max(0, invite.expiresInMs - (Date.now() - invite.receivedAt));
     left.value = remaining / invite.expiresInMs;
     left.value = withTiming(0, { duration: remaining, easing: Easing.linear });
@@ -62,10 +63,11 @@ export function InviteSheet({ hidden }: { hidden: boolean }) {
             id={invite.from.id}
             name={invite.from.name}
             avatar={invite.from.avatar}
+            photoUrl={invite.from.photoUrl}
             size={64}
           />
           <Text style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={1.3}>
-            {`${invite.from.name} invites you`}
+            {`${invite.from.name} invites you to ${gameName(invite.game)}`}
           </Text>
           <Text style={styles.sub} maxFontSizeMultiplier={1.3}>
             {`${invite.players} players · starts when you join`}

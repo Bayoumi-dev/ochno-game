@@ -1,11 +1,32 @@
+const fs = require('fs');
+const path = require('path');
+
+const { withDangerousMod } = require('expo/config-plugins');
+
+/**
+ * Release builds drop code that looks unused. The 3D view is only created by reflection, so
+ * without this rule its constructor goes and the fight crashes as it opens.
+ */
+const withProguardRules = (config) =>
+  withDangerousMod(config, [
+    'android',
+    (c) => {
+      const file = path.join(c.modRequest.platformProjectRoot, 'app', 'proguard-rules.pro');
+      const rules = fs.readFileSync(file, 'utf8');
+      const keep = '-keep class expo.modules.gl.** { *; }';
+      if (!rules.includes(keep)) fs.writeFileSync(file, `${rules.trimEnd()}\n\n${keep}\n`);
+      return c;
+    },
+  ]);
+
 // Builds on app.json. APP_VARIANT (set per profile in eas.json) picks the build:
 // development and staging builds install next to the store app, with their own id and name.
 const VARIANTS = {
-  development: { suffix: '.dev', name: 'Ochno Dev' },
-  staging: { suffix: '.staging', name: 'Ochno Staging' },
+  development: { suffix: '.dev', name: 'Games Club Dev' },
+  staging: { suffix: '.staging', name: 'Games Club Staging' },
   // Sideloaded test builds from the VPS (deploy/vps/build-apk.sh); installs beside the others.
-  test: { suffix: '.test', name: 'Ochno Test' },
-  production: { suffix: '', name: 'Ochno' },
+  test: { suffix: '.test', name: 'Games Club Test' },
+  production: { suffix: '', name: 'Games Club' },
 };
 
 module.exports = ({ config }) => {
@@ -28,7 +49,7 @@ module.exports = ({ config }) => {
   return {
     ...config,
     name,
-    plugins,
+    plugins: [...plugins, withProguardRules],
     android: {
       ...config.android,
       package: `${config.android.package}${suffix}`,

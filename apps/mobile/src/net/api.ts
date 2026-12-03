@@ -1,7 +1,10 @@
 import {
   API,
   MeResponse,
+  PhotoResponse,
+  RoomListResponse,
   type BlockRequest,
+  type GameId,
   type ReportRequest,
   type UpdateMeRequest,
 } from '@ochno/protocol';
@@ -21,9 +24,12 @@ export class ApiError extends Error {
 }
 
 /** Calls the game server's account API as you. */
-async function call(path: string, init: { method: string; body?: unknown } = { method: 'GET' }) {
+async function call(
+  path: string,
+  init: { method: string; body?: unknown; timeoutMs?: number } = { method: 'GET' },
+) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? TIMEOUT_MS);
   try {
     const token = await getAuthToken();
     const res = await fetch(`${getServerUrl()}${path}`, {
@@ -55,4 +61,12 @@ export const api = {
   block: (body: BlockRequest) => call(API.blocks, { method: 'POST', body }),
   unblock: (playerId: string) => call(API.block(playerId), { method: 'DELETE' }),
   report: (body: ReportRequest) => call(API.reports, { method: 'POST', body }),
+  /** Uploads your photo (a base64 JPEG); returns its public URL. */
+  uploadPhoto: async (image: string) =>
+    PhotoResponse.parse(
+      await call(API.photo, { method: 'PUT', body: { image }, timeoutMs: 30_000 }),
+    ),
+  deletePhoto: async () => PhotoResponse.parse(await call(API.photo, { method: 'DELETE' })),
+  /** Public tables of a game, waiting ones first. */
+  rooms: async (game: GameId) => RoomListResponse.parse(await call(`${API.rooms}?game=${game}`)),
 };

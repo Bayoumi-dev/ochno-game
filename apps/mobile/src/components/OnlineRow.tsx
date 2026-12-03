@@ -2,6 +2,7 @@ import type { OnlinePlayer } from '@ochno/protocol';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Avatar } from '@/components/Avatar';
+import { gameName } from '@/game/games';
 import { color, font, radius, space } from '@/design/tokens';
 import type { SentStatus } from '@/game/presence';
 
@@ -34,6 +35,7 @@ export function OnlineRow({
         id={player.id}
         name={player.name}
         avatar={player.avatar}
+        photoUrl={player.photoUrl}
         size={40}
         dot={playing ? color.volt : color.moss}
       />
@@ -42,7 +44,7 @@ export function OnlineRow({
           {player.name}
         </Text>
         <Text style={styles.status} maxFontSizeMultiplier={1.3}>
-          {note ?? (playing ? 'Playing' : 'In the menu')}
+          {note ?? (playing ? `Playing ${gameName(player.game)}` : 'In the menu')}
         </Text>
       </View>
       <Pressable

@@ -7,23 +7,32 @@ type Props = {
   text: string;
   /** Who sent it, for screen readers. */
   name: string;
-  /** Where it sits: under an opponent's seat, or above your avatar. */
-  placement?: 'below' | 'center';
+  /** Where it sits: under an opponent's seat, above your avatar, or over the avatar. */
+  placement?: 'below' | 'center' | 'over';
+  /** An emoji reaction: drawn big, with no bubble around it. */
+  big?: boolean;
 };
 
-/** A reaction bubble. The parent unmounts it when it should go away. */
-export function EmoteBubble({ text, name, placement = 'below' }: Props) {
+/**
+ * A reaction or chat line over a player. Emoji reactions are big and float over the
+ * picture; chat lines sit in a cream bubble. The parent unmounts it when it should go.
+ */
+export function EmoteBubble({ text, name, placement = 'below', big = false }: Props) {
   return (
     // A box wider than the seat, so the bubble isn't squeezed by it.
     <Animated.View
-      entering={ZoomIn.springify().damping(14)}
+      entering={ZoomIn.springify().damping(big ? 9 : 14)}
       exiting={FadeOut.duration(200)}
       pointerEvents="none"
-      style={[styles.box, placement === 'below' ? styles.below : styles.center]}
+      style={[styles.box, styles[placement]]}
       accessibilityLiveRegion="polite"
       accessibilityLabel={`${name}: ${text}`}
     >
-      <Text maxFontSizeMultiplier={1.3} style={[styles.bubble, styles.text]} numberOfLines={1}>
+      <Text
+        maxFontSizeMultiplier={1.3}
+        style={big ? styles.emoji : [styles.bubble, styles.text]}
+        numberOfLines={big ? 1 : 2}
+      >
         {text}
       </Text>
     </Animated.View>
@@ -40,13 +49,21 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   bubble: {
+    maxWidth: 180,
     paddingHorizontal: space.md,
     paddingVertical: 6,
-    borderRadius: radius.pill,
+    borderRadius: radius.lg,
     backgroundColor: color.cream,
     overflow: 'hidden',
   },
   below: { top: '100%', marginTop: 6 },
   center: { top: -44 },
-  text: { color: color.ink, fontFamily: font.uiBold, fontSize: 15 },
+  over: { top: -18 },
+  text: { color: color.ink, fontFamily: font.uiBold, fontSize: 14, textAlign: 'center' },
+  emoji: {
+    fontSize: 44,
+    textShadowColor: 'rgba(0,0,0,0.35)',
+    textShadowRadius: 4,
+    textShadowOffset: { width: 0, height: 2 },
+  },
 });

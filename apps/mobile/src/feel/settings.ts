@@ -5,24 +5,25 @@ const KEY = 'ochno.settings';
 
 export type FeelSettings = {
   sound: boolean;
+  music: boolean;
   haptics: boolean;
   /** Show other players' emotes. */
   emotes: boolean;
 };
 
-const DEFAULTS: FeelSettings = { sound: true, haptics: true, emotes: true };
+const DEFAULTS: FeelSettings = { sound: true, music: true, haptics: true, emotes: true };
 
 type SettingsStore = FeelSettings & {
   set: (patch: Partial<FeelSettings>) => void;
 };
 
-/** Sound, vibration and emote preferences, kept on the device. */
+/** Sound, music, vibration and emote preferences, kept on the device. */
 export const useSettings = create<SettingsStore>((set, get) => ({
   ...DEFAULTS,
   set: (patch) => {
     set(patch);
-    const { sound, haptics, emotes } = get();
-    void AsyncStorage.setItem(KEY, JSON.stringify({ sound, haptics, emotes })).catch(
+    const { sound, music, haptics, emotes } = get();
+    void AsyncStorage.setItem(KEY, JSON.stringify({ sound, music, haptics, emotes })).catch(
       () => undefined,
     );
   },

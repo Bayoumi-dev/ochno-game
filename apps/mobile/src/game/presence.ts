@@ -7,6 +7,7 @@ import {
   type InviteUpdate,
   type OnlineList,
   type OnlinePlayer,
+  type GameId,
   type PresenceStatus,
 } from '@ochno/protocol';
 import { AppState } from 'react-native';
@@ -31,9 +32,12 @@ type PresenceStore = {
   sent: Record<string, SentStatus>;
   /** Connects, and keeps reconnecting while the app is open. Safe to call more than once. */
   start: () => void;
-  /** At a table or in the menus; also sends a new name or picture to the list. */
-  setStatus: (status: PresenceStatus, profile?: { name?: string; avatar?: number }) => void;
-  sendInvite: (to: string, code: string, players: number) => void;
+  /** At a table (of `game`) or in the menus; also sends a new name or picture to the list. */
+  setStatus: (
+    status: PresenceStatus,
+    extra?: { name?: string; avatar?: number; game?: GameId },
+  ) => void;
+  sendInvite: (to: string, code: string, players: number, game: GameId) => void;
   /** Answers the invite on screen. */
   reply: (accept: boolean) => void;
   clearSent: () => void;
@@ -44,6 +48,7 @@ let started = false;
 let connecting = false;
 let retry: ReturnType<typeof setTimeout> | null = null;
 let status: PresenceStatus = 'menu';
+let playingGame: GameId | undefined;
 /** Invites waiting behind the one on screen. */
 let queue: (InviteMessage & { receivedAt: number })[] = [];
 
@@ -85,7 +90,7 @@ export const usePresence = create<PresenceStore>((set, get) => {
         set({ connected: false, online: [], invite: null });
         scheduleRetry();
       });
-      if (status !== 'menu') joined.send('status', { status });
+      if (status !== 'menu') joined.send('status', { status, game: playingGame });
     } catch {
       scheduleRetry();
     } finally {
@@ -121,19 +126,23 @@ export const usePresence = create<PresenceStore>((set, get) => {
       });
     },
 
-    setStatus: (next, profile) => {
-      if (next === status && !profile) return;
+    setStatus: (next, extra) => {
+      const { game, ...profile } = extra ?? {};
+      const nextGame = next === 'playing' ? (game ?? playingGame) : undefined;
+      const profileChanged = profile.name !== undefined || profile.avatar !== undefined;
+      if (next === status && nextGame === playingGame && !profileChanged) return;
       status = next;
-      room?.send('status', { status: next, ...profile });
+      playingGame = nextGame;
+      room?.send('status', { status: next, game: nextGame, ...profile });
     },
 
-    sendInvite: (to, code, players) => {
+    sendInvite: (to, code, players, game) => {
       set({ sent: { ...get().sent, [to]: 'sending' } });
       if (!room) {
         set({ sent: { ...get().sent, [to]: 'unavailable' } });
         return;
       }
-      room.send('invite', { to, code, players });
+      room.send('invite', { to, code, players, game });
     },
 
     reply: (accept) => {

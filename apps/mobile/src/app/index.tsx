@@ -1,30 +1,44 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { MAX_PLAYERS, MIN_PLAYERS, type OnlinePlayer } from '@ochno/protocol';
-import type { BotLevel } from '@ochno/engine';
+import { GAMES, type GameId, type OnlinePlayer } from '@ochno/protocol';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import { Avatar } from '@/components/Avatar';
+import { GameArt } from '@/components/GameArt';
+import { Logo } from '@/components/Logo';
 import { OnlineRow } from '@/components/OnlineRow';
 import { Wordmark } from '@/components/Wordmark';
 import { CONTENT_MAX_WIDTH, color, font, radius, space } from '@/design/tokens';
+import { GAME_INFO, playersKey } from '@/game/games';
 import { invitePlayer } from '@/game/invites';
 import { useOnline } from '@/game/online';
 import { describeJoinError, OnlineSession } from '@/game/onlineSession';
 import { usePresence } from '@/game/presence';
 import { clearActiveTable, loadActiveTable, type ActiveTable } from '@/net/activeTable';
-import { loadAvatar, loadDisplayName } from '@/net/identity';
+import { loadAvatar, loadDisplayName, loadPhotoUrl } from '@/net/identity';
 import { getServerUrl } from '@/net/serverUrl';
 import { useServerHealth } from '@/net/useServerHealth';
 import { APP_VARIANT } from '@/net/variant';
 
-const PLAYERS_KEY = 'ochno.players';
-const SIZES = Array.from({ length: MAX_PLAYERS - MIN_PLAYERS + 1 }, (_, i) => MIN_PLAYERS + i);
+/** Each game's tile colours: lit centre, dark edge. */
+const TILE: Record<GameId, [string, string]> = {
+  ochno: ['#16805F', '#0A4E3A'],
+  ludo: ['#34479A', '#151D45'],
+  fight: ['#FF9BB3', '#C2456A'],
+};
 
-type Busy = 'quick' | 'friends' | null;
-
+/** Games Club: pick a game, see who's online, rejoin a table you left. */
 export default function HomeScreen() {
   const { status, retry } = useServerHealth();
   const online = usePresence((s) => s.online);
@@ -32,60 +46,41 @@ export default function HomeScreen() {
   const sent = usePresence((s) => s.sent);
   const [name, setName] = useState('');
   const [avatar, setAvatar] = useState<number | null>(null);
-  const [players, setPlayers] = useState(2);
-  const [level, setLevel] = useState<BotLevel>('normal');
-  const [busy, setBusy] = useState<Busy>(null);
+  const [photo, setPhoto] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [table, setTable] = useState<ActiveTable | null>(null);
   const [rejoining, setRejoining] = useState(false);
-
-  useEffect(() => {
-    void AsyncStorage.getItem(PLAYERS_KEY).then((saved) => {
-      const n = Number(saved);
-      if (SIZES.includes(n)) setPlayers(n);
-    });
-  }, []);
 
   useFocusEffect(
     useCallback(() => {
       void loadDisplayName().then(setName);
       void loadAvatar().then(setAvatar);
+      void loadPhotoUrl().then(setPhoto);
       usePresence.getState().clearSent();
       // An online table you were still at when the app closed.
       if (!useOnline.getState().session) void loadActiveTable().then(setTable);
     }, []),
   );
 
-  function choosePlayers(n: number) {
-    setPlayers(n);
-    void AsyncStorage.setItem(PLAYERS_KEY, String(n));
-  }
-
-  async function playOnline(kind: 'quick' | 'friends') {
-    setBusy(kind);
+  async function invite(player: OnlinePlayer, game: GameId) {
     setError(null);
     try {
-      const me = await loadDisplayName();
-      const session =
-        kind === 'quick'
-          ? await OnlineSession.quick(me, players)
-          : await OnlineSession.create(me, players);
-      useOnline.getState().set(session);
-      router.push('/lobby');
-    } catch (e) {
-      setError(describeJoinError(e));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function invite(player: OnlinePlayer) {
-    setError(null);
-    try {
-      await invitePlayer(player.id, players);
+      const saved = Number(await AsyncStorage.getItem(playersKey(game)));
+      const players = saved >= 2 && saved <= 4 ? saved : game === 'ludo' ? 4 : 2;
+      await invitePlayer(player.id, players, game);
     } catch (e) {
       setError(describeJoinError(e));
     }
+  }
+
+  function chooseGameFor(player: OnlinePlayer) {
+    Alert.alert(`Invite ${player.name}`, 'Which game?', [
+      ...GAMES.map((game) => ({
+        text: GAME_INFO[game].name,
+        onPress: () => void invite(player, game),
+      })),
+      { text: 'Cancel', style: 'cancel' as const },
+    ]);
   }
 
   async function rejoin(saved: ActiveTable) {
@@ -105,20 +100,18 @@ export default function HomeScreen() {
     }
   }
 
-  const offline = status.kind === 'offline' || status.kind === 'outdated';
-
   return (
     <SafeAreaView style={styles.screen}>
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.topRow}>
-          <Wordmark />
+          <Logo size={48} />
           <Pressable
             onPress={() => router.push('/profile')}
             accessibilityRole="button"
             accessibilityLabel={`Your profile, ${name}`}
             style={({ pressed }) => [styles.me, pressed && styles.pressed]}
           >
-            <Avatar id={name} name={name || '?'} avatar={avatar} size={36} />
+            <Avatar id={name} name={name || '?'} avatar={avatar} photoUrl={photo} size={32} />
             <Text style={styles.meName} numberOfLines={1} maxFontSizeMultiplier={1.3}>
               {name}
             </Text>
@@ -164,85 +157,58 @@ export default function HomeScreen() {
         )}
 
         <View style={styles.section}>
-          <Text style={styles.label}>PLAYERS</Text>
-          <View style={styles.sizes} accessibilityRole="radiogroup">
-            {SIZES.map((n) => (
+          <Text style={styles.label}>PICK A GAME</Text>
+          {GAMES.map((game) => {
+            const playing = online.filter((p) => p.status === 'playing' && p.game === game).length;
+            return (
               <Pressable
-                key={n}
-                onPress={() => choosePlayers(n)}
-                accessibilityRole="radio"
-                accessibilityLabel={`${n} players`}
-                accessibilityState={{ checked: players === n }}
-                style={[styles.size, players === n && styles.sizeActive]}
+                key={game}
+                onPress={() => router.push({ pathname: '/start', params: { game } })}
+                accessibilityRole="button"
+                accessibilityLabel={`${GAME_INFO[game].name}. ${GAME_INFO[game].tagline}`}
+                style={({ pressed }) => [styles.tile, pressed && styles.tilePressed]}
               >
-                <Text style={[styles.sizeText, players === n && styles.sizeTextActive]}>{n}</Text>
+                <Svg style={StyleSheet.absoluteFill}>
+                  <Defs>
+                    <RadialGradient id={`t-${game}`} cx="70%" cy="40%" rx="90%" ry="90%">
+                      <Stop offset="0" stopColor={TILE[game][0]} />
+                      <Stop offset="1" stopColor={TILE[game][1]} />
+                    </RadialGradient>
+                  </Defs>
+                  <Rect width="100%" height="100%" fill={`url(#t-${game})`} />
+                </Svg>
+                <View
+                  style={[
+                    styles.tileArt,
+                    game === 'ludo' && { right: 64, top: 10 },
+                    game === 'fight' && { right: 58, top: 16 },
+                  ]}
+                >
+                  <GameArt game={game} size={game === 'fight' ? 170 : 140} />
+                </View>
+                <View style={styles.live}>
+                  <View style={[styles.liveDot, playing === 0 && styles.liveDotIdle]} />
+                  <Text style={styles.liveText}>
+                    {playing > 0 ? `${playing} playing` : 'Play now'}
+                  </Text>
+                </View>
+                <View style={styles.tileText}>
+                  <Wordmark size={game === 'fight' ? 22 : 30} text={GAME_INFO[game].wordmark} />
+                  <Text style={styles.tagline}>{GAME_INFO[game].tagline}</Text>
+                </View>
+                <View style={styles.go}>
+                  <Text style={styles.goText}>›</Text>
+                </View>
               </Pressable>
-            ))}
+            );
+          })}
+          <View style={styles.soon}>
+            <Text style={styles.soonText}>More games coming soon</Text>
           </View>
-
-          <Pressable
-            onPress={() => void playOnline('quick')}
-            disabled={busy !== null || offline}
-            accessibilityRole="button"
-            accessibilityHint="Seats you with players online, bots fill empty seats"
-            style={({ pressed }) => [styles.playButton, (pressed || offline) && styles.pressed]}
-          >
-            {busy === 'quick' ? (
-              <ActivityIndicator color={color.ink} />
-            ) : (
-              <Text style={styles.playText}>Play online</Text>
-            )}
-          </Pressable>
-          <View style={styles.row}>
-            <Pressable
-              onPress={() => void playOnline('friends')}
-              disabled={busy !== null || offline}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.secondButton, (pressed || offline) && styles.pressed]}
-            >
-              {busy === 'friends' ? (
-                <ActivityIndicator color={color.text} />
-              ) : (
-                <Text style={styles.secondText}>Play with friends</Text>
-              )}
-            </Pressable>
-            <Pressable
-              onPress={() =>
-                router.push({ pathname: '/game', params: { level, players: String(players) } })
-              }
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.secondButton, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondText}>Play vs bots</Text>
-            </Pressable>
-          </View>
-          <View style={styles.levels} accessibilityRole="radiogroup">
-            <Text style={styles.levelsLabel}>Bots</Text>
-            {(['easy', 'normal', 'hard'] as const).map((l) => (
-              <Pressable
-                key={l}
-                onPress={() => setLevel(l)}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: level === l }}
-                style={[styles.level, level === l && styles.levelActive]}
-              >
-                <Text style={[styles.levelText, level === l && styles.levelTextActive]}>
-                  {l[0]!.toUpperCase() + l.slice(1)}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          <Pressable
-            onPress={() => router.push('/play')}
-            accessibilityRole="button"
-            style={styles.codeLink}
-          >
-            <Text style={styles.codeLinkText}>Have a table code? Join with it</Text>
-          </Pressable>
           {error && <Text style={styles.error}>{error}</Text>}
           {status.kind === 'outdated' && (
             <Text style={styles.error}>
-              This version of Ochno is out of date. Update it to play online.
+              This version of Games Club is out of date. Update it to play online.
             </Text>
           )}
           {status.kind === 'offline' && (
@@ -266,7 +232,12 @@ export default function HomeScreen() {
             </Text>
           ) : (
             online.map((p) => (
-              <OnlineRow key={p.id} player={p} sent={sent[p.id]} onInvite={() => void invite(p)} />
+              <OnlineRow
+                key={p.id}
+                player={p}
+                sent={sent[p.id]}
+                onInvite={() => chooseGameFor(p)}
+              />
             ))
           )}
         </View>
@@ -305,73 +276,73 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    minHeight: 48,
-    maxWidth: 170,
-    paddingLeft: 6,
+    minHeight: 44,
+    maxWidth: 150,
+    paddingLeft: 5,
     paddingRight: space.md,
     borderRadius: radius.pill,
     backgroundColor: color.surface,
   },
-  meName: { color: color.text, fontFamily: font.uiBold, fontSize: 14, flexShrink: 1 },
+  meName: { color: color.text, fontFamily: font.uiBold, fontSize: 13, flexShrink: 1 },
   iconButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: color.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  icon: { color: color.text, fontSize: 20 },
+  icon: { color: color.text, fontSize: 19 },
   pressed: { opacity: 0.7 },
   section: { gap: space.sm },
   label: { color: color.textMuted, fontFamily: font.uiBold, fontSize: 12, letterSpacing: 2 },
-  sizes: { flexDirection: 'row', gap: space.sm },
-  size: {
-    flex: 1,
-    height: 52,
-    borderRadius: radius.md,
-    backgroundColor: color.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sizeActive: { backgroundColor: color.volt },
-  sizeText: { color: color.text, fontFamily: font.display, fontSize: 20 },
-  sizeTextActive: { color: color.ink },
-  playButton: {
-    height: 64,
-    marginTop: space.sm,
-    borderRadius: 20,
-    backgroundColor: color.volt,
+  tile: {
+    height: 160,
+    borderRadius: 24,
+    overflow: 'hidden',
     borderBottomWidth: 4,
-    borderBottomColor: '#C08F0C',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderBottomColor: 'rgba(0,0,0,0.45)',
   },
-  playText: { color: color.ink, fontFamily: font.uiBold, fontSize: 20 },
-  row: { flexDirection: 'row', gap: space.sm },
-  secondButton: {
-    flex: 1,
-    height: 56,
-    borderRadius: 18,
-    backgroundColor: color.surface,
+  tilePressed: { transform: [{ scale: 0.98 }] },
+  tileArt: { position: 'absolute', right: 18, top: 14 },
+  live: {
+    position: 'absolute',
+    left: 16,
+    top: 14,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondText: { color: color.text, fontFamily: font.uiBold, fontSize: 16 },
-  levels: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  levelsLabel: { color: color.textMuted, fontFamily: font.ui, fontSize: 13, marginRight: 2 },
-  level: {
-    flex: 1,
-    height: 48,
+    gap: 6,
+    backgroundColor: 'rgba(0,0,0,0.3)',
     borderRadius: radius.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#5DCAA5' },
+  liveDotIdle: { backgroundColor: color.volt },
+  liveText: { color: color.text, fontFamily: font.uiBold, fontSize: 12 },
+  tileText: { position: 'absolute', left: 16, bottom: 14 },
+  tagline: { color: 'rgba(255,255,255,0.78)', fontFamily: font.ui, fontSize: 12, marginTop: 2 },
+  go: {
+    position: 'absolute',
+    right: 14,
+    bottom: 14,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: color.white,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  levelActive: { backgroundColor: color.surfaceRaised },
-  levelText: { color: color.textMuted, fontFamily: font.uiBold, fontSize: 14 },
-  levelTextActive: { color: color.text },
-  codeLink: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  codeLinkText: { color: color.textMuted, fontFamily: font.uiBold, fontSize: 14 },
+  goText: { color: color.ink, fontSize: 24, fontWeight: '900', marginTop: -2 },
+  soon: {
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: '#34363F',
+    borderRadius: radius.md,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  soonText: { color: '#6E6F78', fontFamily: font.uiBold, fontSize: 13 },
   error: { color: color.volt, fontFamily: font.ui, fontSize: 14, textAlign: 'center' },
   onlineHeader: { flexDirection: 'row', justifyContent: 'space-between' },
   count: { color: color.moss, fontFamily: font.uiBold, fontSize: 13 },

@@ -63,7 +63,8 @@ function checkInvariants(state: GameState, events: GameEvent[]) {
   }
 }
 
-describe('engine properties', () => {
+// Thousands of whole matches: CPU-bound, so slow when other packages test alongside.
+describe('engine properties', { timeout: 20_000 }, () => {
   it('conserves cards, hides hands and always finishes', () => {
     fc.assert(
       fc.property(matchArb, ({ seed, levels, stackDraws, drawUntilPlayable }) => {

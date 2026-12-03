@@ -23,14 +23,12 @@ import {
   PROTOCOL_VERSION,
   QUICK_FILL_SECONDS,
   QUICK_ROOM_NAME,
-  ROOM_CODE_ALPHABET,
-  ROOM_CODE_LENGTH,
   ServerMessageType,
-  TableSize,
   TIMEOUTS_BEFORE_TAKEOVER,
   TURN_SECONDS,
   parseClientMessage,
   type AwayReason,
+  type ChatHistoryMessage,
   type EmoteMessage,
   type ErrorCode,
   type LobbyState,
@@ -38,11 +36,11 @@ import {
   type StateMessage,
   type TableMode,
   type TurnClock,
+  type Visibility,
   type WelcomeMessage,
 } from '@ochno/protocol';
 import {
   logger,
-  matchMaker,
   Room,
   ServerError,
   type AuthContext,
@@ -55,6 +53,21 @@ import {
 import { authConfigFromEnv, createVerifier, type Verifier } from '../auth';
 import { reportError } from '../monitoring';
 import { getStore, type MatchRecord } from '../store';
+import {
+  botPlays,
+  deliverChat,
+  dropLeavers,
+  fillWithBots,
+  seatInfo,
+  TableChat,
+  tableListing,
+  tableName,
+  tableSettings,
+  uniqueRoomCode,
+  type Seat,
+} from './table';
+
+export type { Seat } from './table';
 
 /** Seconds a dropped player's seat is held for them to reconnect with the same session. */
 export const RECONNECT_SECONDS = 60;
@@ -62,17 +75,6 @@ export const RECONNECT_SECONDS = 60;
 const BOT_TURN_DELAY: [number, number] = [700, 1300];
 /** How long each bot level takes to notice a missed "Ochno!", in ms. */
 const BOT_CATCH_DELAY: Record<BotLevel, number> = { easy: 2600, normal: 1700, hard: 1100 };
-/** Bots are the people in the app's profile pictures: name and picture index. */
-const BOTS: readonly [string, number][] = [
-  ['Karim', 0],
-  ['Omar', 1],
-  ['Layla', 2],
-  ['Sara', 3],
-  ['Yusuf', 4],
-  ['Adam', 5],
-  ['Mina', 6],
-  ['Nour', 7],
-];
 /** Messages one client may send per second before it's disconnected. */
 export const MAX_MESSAGES_PER_SECOND = 20;
 const QUICK_RULES: StartMessage['rules'] = { stackDraws: false, drawUntilPlayable: false };
@@ -83,31 +85,17 @@ const DEV_TARGET_SCORE =
     ? Number(process.env.DEV_TARGET_SCORE)
     : null;
 
-export type Seat = {
-  /** Player id: the account id for people, `bot:<n>` for bots. */
-  id: string;
-  name: string;
-  /** Profile picture index, null when the app didn't send one. */
-  avatar: number | null;
-  /** Current Colyseus session, null when not connected. */
-  sessionId: string | null;
-  connected: boolean;
-  /** A real bot. */
-  bot: boolean;
-  /** A person whose seat a bot is playing for, and why. */
-  away: AwayReason | null;
-  botLevel: BotLevel;
-};
-
-type AuthResult = JoinOptions & { userId: string };
-
-/** True when the server plays this seat: bots, and people a bot is standing in for. */
-const botPlays = (seat: Seat) => seat.bot || seat.away !== null;
+type AuthResult = JoinOptions & { userId: string; photoUrl: string | null };
 
 /**
  * One Ochno table. Private tables are joined by their 6-character code (the room id) and
  * started by the host; quick-match tables are public and start on their own, with bots
- * filling the seats nobody took.
+ * filling the seats nobody took. A host-started table may also be listed in the room list
+ * (`visibility: 'public'`); it is still joined by its code.
+ *
+ * Leaving a started match is a forfeit: the player is out and loses (no bot plays for
+ * them). A dropped connection gets RECONNECT_SECONDS to come back, with a bot covering
+ * their turns meanwhile; if they don't, that is a forfeit too.
  *
  * The server runs the shared engine. Every client only ever receives its own PlayerView
  * and redacted events; the full state never leaves here.
@@ -122,15 +110,24 @@ export class OchnoRoom extends Room {
   /** How long a quick-match table waits for people, in ms; tests shorten it. */
   static quickFillMs = QUICK_FILL_SECONDS * 1000;
   static reconnectSeconds = RECONNECT_SECONDS;
+  /** A match is one round: the first to empty their hand wins. Tests may play on to points. */
+  static singleRound = true;
 
   override maxClients = MAX_PLAYERS;
   /** A player taps a few times a second at most; a flood is a broken or hostile client. */
   override maxMessagesPerSecond = MAX_MESSAGES_PER_SECOND;
 
   mode: TableMode = 'private';
+  visibility: Visibility = 'private';
+  /** The host's name for the table, if they gave one. */
+  private customName: string | null = null;
   readonly seats: Seat[] = [];
   hostId: string | null = null;
   game: GameState | null = null;
+  private readonly chat = new TableChat();
+  /** This match is in the stats already (so it isn't recorded twice). */
+  private recorded = false;
+  private closing = false;
 
   private rules: StartMessage['rules'] = QUICK_RULES;
   private random = createRandom(Date.now() | 0);
@@ -160,9 +157,12 @@ export class OchnoRoom extends Room {
   override async onCreate(options?: unknown) {
     this.mode = this.roomName === QUICK_ROOM_NAME ? 'quick' : 'private';
     // The creator picks the table size; quick match only joins tables of the size you asked for.
-    const size = TableSize.safeParse((options as { players?: unknown } | undefined)?.players);
-    this.maxClients = size.success ? size.data : MAX_PLAYERS;
+    const settings = tableSettings(options, this.mode);
+    this.maxClients = settings.size ?? MAX_PLAYERS;
+    this.visibility = settings.visibility;
+    this.customName = settings.customName;
     this.roomId = await uniqueRoomCode();
+    // Public tables too: matchmaking never sends anyone here, the room list shows them.
     if (this.mode === 'private') await this.setPrivate(true);
 
     this.onMessage('start', (client, payload) => this.handleStart(client, payload));
@@ -170,6 +170,7 @@ export class OchnoRoom extends Room {
     this.onMessage('rematch', (client) => this.handleRematch(client));
     this.onMessage('resume', (client) => this.handleResume(client));
     this.onMessage('emote', (client, payload) => this.handleEmote(client, payload));
+    this.onMessage('chat', (client, payload) => this.handleChat(client, payload));
     for (const type of ['play', 'draw', 'pass', 'callOchno', 'catchOchno']) {
       this.onMessage(type, (client, payload) => this.handleMove(client, type, payload));
     }
@@ -196,6 +197,7 @@ export class OchnoRoom extends Room {
     }
 
     const seat = this.seats.find((s) => s.id === userId);
+    if (seat?.left) throw new ServerError(403, 'You left this game');
     if (seat?.connected) throw new ServerError(409, "You're already at this table");
     if (this.game && !seat) throw new ServerError(403, 'This game has already started');
     if (!this.game && !seat && this.seats.length >= this.maxClients) {
@@ -208,14 +210,21 @@ export class OchnoRoom extends Room {
         throw new ServerError(JOIN_BLOCKED, "You can't join this table");
       }
     }
-    return { ...parsed.data, userId };
+    // The photo comes from the saved profile, so nobody can show someone else's.
+    const profile = await this.safely('profile', (store) => store.getProfile(userId));
+    return { ...parsed.data, userId, photoUrl: profile?.photoUrl ?? null };
   }
 
   override onJoin(client: Client, _options: unknown, auth: AuthResult) {
     let seat = this.seats.find((s) => s.id === auth.userId);
     if (seat) {
       // Coming back to a seat (e.g. after the app restarted): take it back from the bot.
-      Object.assign(seat, { sessionId: client.sessionId, connected: true, away: null });
+      Object.assign(seat, {
+        sessionId: client.sessionId,
+        connected: true,
+        away: null,
+        photoUrl: auth.photoUrl,
+      });
       if (auth.avatar !== undefined) seat.avatar = auth.avatar;
       this.timeouts.delete(seat.id);
     } else {
@@ -223,10 +232,12 @@ export class OchnoRoom extends Room {
         id: auth.userId,
         name: auth.displayName,
         avatar: auth.avatar ?? null,
+        photoUrl: auth.photoUrl,
         sessionId: client.sessionId,
         connected: true,
         bot: false,
         away: null,
+        left: false,
         botLevel: 'normal',
       };
       this.seats.push(seat);
@@ -237,6 +248,7 @@ export class OchnoRoom extends Room {
     const profile = { displayName: auth.displayName, avatar: auth.avatar };
     void this.safely('profile', (store) => store.saveProfile(auth.userId, profile));
     this.sendWelcome(client, seat);
+    void this.sendChatHistory(client, seat.id);
     this.broadcastLobby();
     if (this.game) this.publish([]);
     else if (this.mode === 'quick') this.quickJoined();
@@ -262,10 +274,12 @@ export class OchnoRoom extends Room {
     if (seat.away === 'offline') seat.away = null;
     this.log('reconnect', seat);
     this.sendWelcome(client, seat);
+    void this.sendChatHistory(client, seat.id);
     this.broadcastLobby();
     if (this.game) this.publish([]);
   }
 
+  /** Leaving on purpose, or not coming back in time after a drop. */
   override onLeave(client: Client) {
     const seat = this.seatOf(client);
     if (!seat) return;
@@ -277,13 +291,36 @@ export class OchnoRoom extends Room {
     if (!this.game) {
       this.seats.splice(this.seats.indexOf(seat), 1);
       if (this.hostId === seat.id) this.hostId = this.seats.find((s) => !s.bot)?.id ?? null;
-    } else {
-      // Mid-game, a bot keeps the seat warm so the others can finish.
-      seat.away = 'left';
-      this.scheduleTurn(false);
-      this.maybeRematch();
+    } else if (!this.closing) {
+      this.leaveMatch(seat);
     }
     this.broadcastLobby();
+  }
+
+  /** The table is closing (e.g. the server restarts): being sent away isn't a forfeit. */
+  override disconnect(closeCode?: number) {
+    this.closing = true;
+    return super.disconnect(closeCode);
+  }
+
+  /**
+   * Leaving a started match is a forfeit: the player is out, nobody plays their seat, and
+   * the match is recorded with them last. If only bots are left playing, the match is
+   * recorded right away (the room closes once the last person is gone).
+   */
+  private leaveMatch(seat: Seat) {
+    seat.left = true;
+    seat.away = null;
+    if (this.matchGoingOn()) {
+      this.apply({ type: 'forfeit', playerId: seat.id });
+      const peoplePlaying = this.seats.some((s) => !s.bot && !s.left);
+      if (this.matchGoingOn() && !peoplePlaying) void this.recordMatch();
+    }
+    this.maybeRematch();
+  }
+
+  private matchGoingOn(): boolean {
+    return this.game !== null && this.game.status !== 'matchOver';
   }
 
   /**
@@ -345,42 +382,23 @@ export class OchnoRoom extends Room {
   }
 
   private fillWithBots(level: BotLevel) {
-    // Bots avoid the names and pictures already at the table.
-    const takenNames = new Set(this.seats.map((s) => s.name));
-    const takenPictures = new Set(this.seats.map((s) => s.avatar));
-    const free = BOTS.filter(([name, pic]) => !takenNames.has(name) && !takenPictures.has(pic));
-    // Start at a random free bot so tables don't always get the same faces; fall back to bots
-    // whose picture is taken, then to numbered ones.
-    const start = Math.floor(this.random() * Math.max(1, free.length));
-    const order = [
-      ...free.slice(start),
-      ...free.slice(0, start),
-      ...BOTS.filter(([name]) => !takenNames.has(name) && !free.some(([f]) => f === name)),
-    ];
-    let next = 0;
-    while (this.seats.length < this.maxClients) {
-      const n = this.seats.length;
-      const [name, avatar] = order[next++] ?? [`Bot ${n}`, n % BOTS.length];
-      this.seats.push({
-        id: `bot:${n}`,
-        name,
-        avatar,
-        sessionId: null,
-        connected: true,
-        bot: true,
-        away: null,
-        botLevel: level,
-      });
-    }
+    fillWithBots(this.seats, this.maxClients, level, this.random);
   }
 
   private startMatch() {
+    // A rematch goes on without the players who left.
+    this.hostId = dropLeavers(this.seats, this.hostId);
     const { state, events } = createMatch({
       players: this.seats.map((s) => ({ id: s.id, name: s.name })),
       seed: Math.floor(this.random() * 2 ** 31),
-      rules: DEV_TARGET_SCORE ? { ...this.rules, targetScore: DEV_TARGET_SCORE } : this.rules,
+      rules: {
+        ...this.rules,
+        singleRound: OchnoRoom.singleRound,
+        ...(DEV_TARGET_SCORE ? { targetScore: DEV_TARGET_SCORE } : {}),
+      },
     });
     this.game = state;
+    this.recorded = false;
     this.matchStartedAt = new Date();
     this.tally.clear();
     this.rematchVotes.clear();
@@ -403,6 +421,9 @@ export class OchnoRoom extends Room {
     if (!seat || this.game?.status !== 'matchOver') return;
     // Asking for a rematch means you're back at the table.
     if (seat.away !== null) this.takeBack(seat);
+    if (this.seats.filter((s) => !s.left).length < 2) {
+      return this.sendError(client, 'notEnoughPlayers');
+    }
     this.rematchVotes.add(seat.id);
     this.broadcastLobby();
     this.maybeRematch();
@@ -411,7 +432,8 @@ export class OchnoRoom extends Room {
   /** A new match once every person still playing has asked for one. */
   private maybeRematch() {
     if (this.game?.status !== 'matchOver' || this.rematchVotes.size === 0) return;
-    const playing = this.seats.filter((s) => !s.bot && s.connected && s.away === null);
+    if (this.seats.filter((s) => !s.left).length < 2) return;
+    const playing = this.seats.filter((s) => !s.bot && !s.left && s.connected && s.away === null);
     if (playing.every((s) => this.rematchVotes.has(s.id))) this.startMatch();
   }
 
@@ -425,6 +447,25 @@ export class OchnoRoom extends Room {
     this.lastEmoteAt.set(seat.id, now);
     const message: EmoteMessage = { playerId: seat.id, emote: parsed.data.emote };
     this.broadcast(ServerMessageType.emote, message);
+  }
+
+  /** A chat line to the table; too fast and it's dropped with `chatTooFast`. */
+  private async handleChat(client: Client, payload: unknown) {
+    const seat = this.seatOf(client);
+    if (!seat) return;
+    const parsed = LobbyMessages.chat.safeParse(payload);
+    if (!parsed.success) return this.sendError(client, 'invalidMessage');
+    const message = this.chat.post(seat, parsed.data.text);
+    if (!message) return this.sendError(client, 'chatTooFast');
+    // Blocks are read fresh: a player may block someone mid-game.
+    const blocked = await this.safely('chat blocks', (store) => store.blockedIds(seat.id));
+    deliverChat(this.clients, this.seats, message, blocked ?? new Set());
+  }
+
+  private async sendChatHistory(client: Client, playerId: string) {
+    const blocked = await this.safely('chat blocks', (store) => store.blockedIds(playerId));
+    const message: ChatHistoryMessage = { messages: this.chat.history(blocked ?? new Set()) };
+    client.send(ServerMessageType.chatHistory, message);
   }
 
   private handleResume(client: Client) {
@@ -482,10 +523,28 @@ export class OchnoRoom extends Room {
     }
   }
 
+  /**
+   * Records the match in everyone's stats. The winner places first (after a forfeit win
+   * they may not have the most points); the others by score, ties sharing a place; players
+   * who left come last, the first to leave in last place.
+   */
   private async recordMatch() {
     const game = this.game;
-    if (!game) return;
+    if (!game || this.recorded) return;
+    this.recorded = true;
     const score = (id: string) => game.scores[id] ?? 0;
+    const placement = (id: string) => {
+      const left = game.out.indexOf(id);
+      if (left >= 0) return game.players.length - left;
+      if (id === game.matchWinner) return 1;
+      const ahead = game.players.filter(
+        (o) =>
+          o.id !== id &&
+          !game.out.includes(o.id) &&
+          (o.id === game.matchWinner || score(o.id) > score(id)),
+      );
+      return 1 + ahead.length;
+    };
     const record: MatchRecord = {
       tableCode: this.roomId,
       mode: this.mode,
@@ -496,8 +555,7 @@ export class OchnoRoom extends Room {
         playerId: this.seats[seat]?.bot ? null : p.id,
         name: p.name,
         score: score(p.id),
-        // Ties share a place.
-        placement: 1 + game.players.filter((o) => score(o.id) > score(p.id)).length,
+        placement: placement(p.id),
         won: p.id === game.matchWinner,
         roundsWon: this.tally.get(p.id)?.roundsWon ?? 0,
         catches: this.tally.get(p.id)?.catches ?? 0,
@@ -681,20 +739,16 @@ export class OchnoRoom extends Room {
 
   lobbyState(): LobbyState {
     return {
+      game: 'ochno',
+      goal: null,
       code: this.roomId,
       mode: this.mode,
+      visibility: this.visibility,
+      name: tableName(this.mode, this.customName, this.seats, this.hostId),
       status: this.game ? 'playing' : 'lobby',
       hostId: this.hostId ?? '',
       maxPlayers: this.maxClients,
-      seats: this.seats.map((s) => ({
-        id: s.id,
-        name: s.name,
-        avatar: s.avatar,
-        isHost: s.id === this.hostId,
-        isBot: s.bot,
-        away: s.away,
-        connected: s.connected,
-      })),
+      seats: this.seats.map((s) => seatInfo(s, this.hostId)),
       fillInMs: this.fillAt === null ? null : Math.max(0, this.fillAt - Date.now()),
       rematchVotes: [...this.rematchVotes],
     };
@@ -705,23 +759,16 @@ export class OchnoRoom extends Room {
     client.send(ServerMessageType.welcome, welcome);
   }
 
+  /** Sends everyone the lobby, and keeps the room list's copy of it up to date. */
   private broadcastLobby() {
-    this.broadcast(ServerMessageType.lobby, this.lobbyState());
+    const lobby = this.lobbyState();
+    this.broadcast(ServerMessageType.lobby, lobby);
+    this.setMetadata(tableListing(lobby)).catch((error: unknown) =>
+      reportError(error, 'room listing', { room: this.roomId }),
+    );
   }
 
   private sendError(client: Client, code: ErrorCode) {
     client.send(ServerMessageType.error, errorMessage(code));
-  }
-}
-
-/** A fresh 6-character code not used by any open room. */
-async function uniqueRoomCode(): Promise<string> {
-  for (;;) {
-    let code = '';
-    for (let i = 0; i < ROOM_CODE_LENGTH; i++) {
-      code += ROOM_CODE_ALPHABET[Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)];
-    }
-    const existing = await matchMaker.query({ roomId: code });
-    if (existing.length === 0) return code;
   }
 }

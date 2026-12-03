@@ -43,7 +43,7 @@ export default function Settings() {
       if (result === 'alreadyUsed') {
         Alert.alert(
           'Google account already in use',
-          'That Google account already has Ochno progress. Switch this phone to it? Progress on this phone as a guest will be left behind.',
+          'That Google account already has Games Club progress. Switch this phone to it? Progress on this phone as a guest will be left behind.',
           [
             { text: 'Cancel', style: 'cancel' },
             {
@@ -123,6 +123,11 @@ export default function Settings() {
           onChange={(sound) => settings.set({ sound })}
         />
         <ToggleRow
+          label="Music"
+          value={settings.music}
+          onChange={(music) => settings.set({ music })}
+        />
+        <ToggleRow
           label="Vibration"
           value={settings.haptics}
           onChange={(haptics) => settings.set({ haptics })}
@@ -195,7 +200,7 @@ export default function Settings() {
         </View>
 
         <Text style={styles.about}>
-          {`Ochno ${Constants.expoConfig?.version ?? ''} · protocol ${PROTOCOL_VERSION}`}
+          {`Games Club ${Constants.expoConfig?.version ?? ''} · protocol ${PROTOCOL_VERSION}`}
         </Text>
       </ScrollView>
     </SafeAreaView>

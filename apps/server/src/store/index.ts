@@ -4,10 +4,12 @@ import { logger } from 'colyseus';
 
 import { openLocalDatabase, openRemoteDatabase } from './db';
 import { SqlStore, type Store } from './store';
+import { supabaseHeaders } from './supabase';
 
-export type { MatchRecord, Store } from './store';
+export type { MatchRecord, Profile, Store } from './store';
 export { SqlStore } from './store';
 export { openLocalDatabase } from './db';
+export { getPhotoStorage, parseJpeg, setPhotoStorage, type PhotoStorage } from './photos';
 
 let current: Promise<Store> | null = null;
 
@@ -51,11 +53,7 @@ function supabaseAccountDeleter(url: string | undefined, serviceRoleKey: string 
     if (!url || !serviceRoleKey) {
       throw new Error('Deleting accounts needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY');
     }
-    // New secret keys (sb_secret_...) aren't JWTs: they go in `apikey` only, and Supabase
-    // signs the request for us. Legacy service_role keys are JWTs and go in both.
-    const headers: Record<string, string> = serviceRoleKey.startsWith('sb_')
-      ? { apikey: serviceRoleKey }
-      : { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` };
+    const headers = supabaseHeaders(serviceRoleKey);
     const res = await fetch(`${url}/auth/v1/admin/users/${userId}`, {
       method: 'DELETE',
       headers,

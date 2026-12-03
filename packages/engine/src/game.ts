@@ -56,6 +56,7 @@ export function createMatch({ players, seed, rules }: CreateMatchOptions): {
       round: emptyRound(),
       rng,
       matchWinner: null,
+      out: [],
     },
     events: [],
   };
@@ -110,13 +111,14 @@ function reduce(d: Draft, action: Action): GameErrorCode | null {
 
   if (action.type === 'nextRound') {
     if (s.status !== 'roundOver') return 'roundNotOver';
-    startRound(d, (s.round.dealer + 1) % s.players.length, s.round.number + 1);
+    startRound(d, step(s, s.round.dealer, 1, 1), s.round.number + 1);
     return null;
   }
+  if (action.type === 'forfeit') return forfeit(d, action.playerId);
 
   if (s.status !== 'playing') return 'notPlaying';
   const seat = seatOf(s, action.playerId);
-  if (seat < 0) return 'unknownPlayer';
+  if (seat < 0 || s.out.includes(action.playerId)) return 'unknownPlayer';
 
   switch (action.type) {
     case 'callOchno':
@@ -184,7 +186,7 @@ function play(
       skipNext(d);
       break;
     case 'reverse':
-      if (s.players.length === 2) {
+      if (activeCount(s) === 2) {
         skipNext(d); // With two players, Reverse works like Skip.
       } else {
         r.direction = r.direction === 1 ? -1 : 1;
@@ -268,13 +270,57 @@ function catchOchno(d: Draft, playerId: PlayerId, targetId: PlayerId): GameError
   return null;
 }
 
+/**
+ * The player leaves and loses the match. Simple and fair for the rest of the table:
+ * - their hand goes face down under the draw pile (back in play, unseen by anyone);
+ * - if it was their turn, the turn moves on as if they had passed, and any stacked
+ *   draw penalty aimed at them lapses (it isn't passed on to the next player);
+ * - an open "Ochno!" catch on them closes;
+ * - they are skipped from then on (turns, Skip/Reverse, dealing, the next deal).
+ * When only one player is left, that player wins the match at once: `matchOver`, with a
+ * `matchWon` event carrying the scores as they stand. Works between rounds too.
+ */
+function forfeit(d: Draft, playerId: PlayerId): GameErrorCode | null {
+  const { s } = d;
+  if (s.status === 'matchOver') return 'notPlaying';
+  const seat = seatOf(s, playerId);
+  if (seat < 0 || s.out.includes(playerId)) return 'unknownPlayer';
+
+  const r = s.round;
+  const theirTurn = s.status === 'playing' && r.turn === seat;
+  s.out.push(playerId);
+  r.drawPile.unshift(...(r.hands[playerId] ?? []));
+  r.hands[playerId] = [];
+  r.ochnoCalled = r.ochnoCalled.filter((id) => id !== playerId);
+  if (r.ochnoVulnerable === playerId) r.ochnoVulnerable = null;
+  d.events.push({ type: 'playerLeft', playerId });
+
+  const remaining = s.players.filter((p) => !s.out.includes(p.id));
+  if (remaining.length === 1) {
+    const winner = remaining[0]!.id;
+    r.pendingDraw = 0;
+    r.drawnCardId = null;
+    r.ochnoVulnerable = null;
+    s.status = 'matchOver';
+    s.matchWinner = winner;
+    d.events.push({ type: 'matchWon', playerId: winner, scores: { ...s.scores } });
+    return null;
+  }
+  if (theirTurn) {
+    r.pendingDraw = 0;
+    startTurn(d, step(s, seat, 1));
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Rounds and turns
 // ---------------------------------------------------------------------------
 
+/** Deals a round. `dealer` must still be in the match; players who left get no cards. */
 function startRound(d: Draft, dealer: number, number: number) {
   const { s } = d;
-  const n = s.players.length;
+  const n = activeCount(s);
   let drawPile: Card[];
   [drawPile, s.rng] = shuffle(createDeck(), s.rng);
 
@@ -282,7 +328,7 @@ function startRound(d: Draft, dealer: number, number: number) {
   for (const p of s.players) hands[p.id] = [];
   for (let i = 0; i < s.rules.handSize; i++) {
     for (let k = 1; k <= n; k++) {
-      hands[idAt(s, (dealer + k) % n)]!.push(drawPile.pop()!);
+      hands[idAt(s, step(s, dealer, k, 1))]!.push(drawPile.pop()!);
     }
   }
 
@@ -313,11 +359,11 @@ function startRound(d: Draft, dealer: number, number: number) {
   });
 
   // The first card's action applies to the first player.
-  const firstSeat = (dealer + 1) % n;
+  const firstSeat = step(s, dealer, 1, 1);
   switch (first.kind) {
     case 'skip':
       d.events.push({ type: 'turnSkipped', playerId: idAt(s, firstSeat) });
-      startTurn(d, (dealer + 2) % n);
+      startTurn(d, step(s, dealer, 2, 1));
       break;
     case 'reverse':
       if (n === 2) {
@@ -326,13 +372,13 @@ function startRound(d: Draft, dealer: number, number: number) {
       } else {
         s.round.direction = -1;
         d.events.push({ type: 'directionChanged', direction: -1 });
-        startTurn(d, (dealer - 1 + n) % n);
+        startTurn(d, step(s, dealer, 1, -1));
       }
       break;
     case 'drawTwo':
       drawCards(d, idAt(s, firstSeat), 2, 'penalty');
       d.events.push({ type: 'turnSkipped', playerId: idAt(s, firstSeat) });
-      startTurn(d, (dealer + 2) % n);
+      startTurn(d, step(s, dealer, 2, 1));
       break;
     default:
       startTurn(d, firstSeat);
@@ -352,7 +398,7 @@ function endRound(d: Draft, winner: PlayerId) {
   s.status = 'roundOver';
   d.events.push({ type: 'roundWon', playerId: winner, points, scores: { ...s.scores } });
 
-  if ((s.scores[winner] ?? 0) >= s.rules.targetScore) {
+  if (s.rules.singleRound || (s.scores[winner] ?? 0) >= s.rules.targetScore) {
     s.status = 'matchOver';
     s.matchWinner = winner;
     d.events.push({ type: 'matchWon', playerId: winner, scores: { ...s.scores } });
@@ -431,10 +477,29 @@ function idAt(s: GameState, seat: number): PlayerId {
   return player.id;
 }
 
-/** Seat `steps` turns away from `from`, following the current direction. */
-function step(s: GameState, from: number, steps: number): number {
+/**
+ * Seat `steps` turns away from `from`, following `direction` (the round's, by default) and
+ * skipping players who left. `from` itself may be a player who left.
+ */
+function step(
+  s: GameState,
+  from: number,
+  steps: number,
+  direction: number = s.round.direction,
+): number {
   const n = s.players.length;
-  return (((from + steps * s.round.direction) % n) + n) % n;
+  if (s.out.length === 0) return (((from + steps * direction) % n) + n) % n;
+  let seat = from;
+  for (let taken = 0; taken < steps;) {
+    seat = (((seat + direction) % n) + n) % n;
+    if (!s.out.includes(idAt(s, seat))) taken++;
+  }
+  return seat;
+}
+
+/** Players still in the match. */
+function activeCount(s: GameState): number {
+  return s.players.length - s.out.length;
 }
 
 function emptyRound(): RoundState {
@@ -464,6 +529,7 @@ function cloneState(s: GameState): GameState {
     rules: { ...s.rules },
     players: s.players.map((p) => ({ ...p })),
     scores: { ...s.scores },
+    out: s.out.slice(),
     round: {
       ...r,
       hands,

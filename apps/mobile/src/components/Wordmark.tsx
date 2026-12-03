@@ -2,12 +2,12 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { color } from '@/design/tokens';
 
-/** "ochno." with the Volt full stop. Placeholder type until the brand font is added. */
-export function Wordmark({ size = 56 }: { size?: number }) {
+/** "ochno." (or another word) with the Volt full stop. Placeholder type until the brand font is added. */
+export function Wordmark({ size = 56, text = 'ochno' }: { size?: number; text?: string }) {
   const dot = size * 0.2;
   return (
-    <View style={styles.row} accessibilityRole="header" accessibilityLabel="ochno">
-      <Text style={[styles.word, { fontSize: size, lineHeight: size * 1.1 }]}>ochno</Text>
+    <View style={styles.row} accessibilityRole="header" accessibilityLabel={text}>
+      <Text style={[styles.word, { fontSize: size, lineHeight: size * 1.1 }]}>{text}</Text>
       <View
         style={[
           styles.dot,

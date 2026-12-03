@@ -38,11 +38,17 @@ export function RoundOverSheet({
   const winnerId = matchOver ? view.matchWinnerId : view.roundWinnerId;
   const winner = view.players.find((p) => p.id === winnerId);
   const youWon = winnerId === view.you;
-  const title = youWon
-    ? matchOver
-      ? 'You win the match!'
-      : 'You win the round!'
-    : `${winner?.name ?? 'Someone'} wins the ${matchOver ? 'match' : 'round'}`;
+  // One-round games: no points, just who got rid of their cards first.
+  const single = view.rules.singleRound;
+  const title = single
+    ? youWon
+      ? 'You win!'
+      : `${winner?.name ?? 'Someone'} wins`
+    : youWon
+      ? matchOver
+        ? 'You win the match!'
+        : 'You win the round!'
+      : `${winner?.name ?? 'Someone'} wins the ${matchOver ? 'match' : 'round'}`;
   const ranked = [...view.players].sort((a, b) => b.score - a.score);
   const target = view.rules.targetScore;
 
@@ -61,26 +67,47 @@ export function RoundOverSheet({
           </Text>
           {!matchOver && <Text style={styles.points}>{`+${lastPoints} points`}</Text>}
 
-          <View style={styles.scores}>
-            {ranked.map((p) => (
-              <View key={p.id} style={styles.scoreRow}>
-                <Text style={[styles.name, p.id === winnerId && styles.winner]}>
-                  {p.id === view.you ? 'You' : p.name}
-                </Text>
-                <View style={styles.bar}>
-                  <View
-                    style={[
-                      styles.fill,
-                      { width: `${Math.min(100, (p.score / target) * 100)}%` },
-                      p.id === winnerId && { backgroundColor: color.volt },
-                    ]}
-                  />
+          {single ? (
+            <View style={styles.scores}>
+              {[...view.players]
+                .sort((a, b) => a.cardCount - b.cardCount)
+                .map((p) => (
+                  <View key={p.id} style={styles.scoreRow}>
+                    <Text style={[styles.name, p.id === winnerId && styles.winner]}>
+                      {p.id === view.you ? 'You' : p.name}
+                    </Text>
+                    <Text style={[styles.cardsLeft, p.id === winnerId && styles.winner]}>
+                      {p.left
+                        ? 'Left'
+                        : p.id === winnerId
+                          ? 'No cards left 🏆'
+                          : `${p.cardCount} ${p.cardCount === 1 ? 'card' : 'cards'} left`}
+                    </Text>
+                  </View>
+                ))}
+            </View>
+          ) : (
+            <View style={styles.scores}>
+              {ranked.map((p) => (
+                <View key={p.id} style={styles.scoreRow}>
+                  <Text style={[styles.name, p.id === winnerId && styles.winner]}>
+                    {p.id === view.you ? 'You' : p.name}
+                  </Text>
+                  <View style={styles.bar}>
+                    <View
+                      style={[
+                        styles.fill,
+                        { width: `${Math.min(100, (p.score / target) * 100)}%` },
+                        p.id === winnerId && { backgroundColor: color.volt },
+                      ]}
+                    />
+                  </View>
+                  <Text style={styles.score}>{p.score}</Text>
                 </View>
-                <Text style={styles.score}>{p.score}</Text>
-              </View>
-            ))}
-          </View>
-          <Text style={styles.target}>{`First to ${target} wins`}</Text>
+              ))}
+            </View>
+          )}
+          {!single && <Text style={styles.target}>{`First to ${target} wins`}</Text>}
 
           {matchOver ? (
             <>
@@ -135,6 +162,7 @@ export function RoundOverSheet({
 }
 
 const styles = StyleSheet.create({
+  cardsLeft: { color: color.textMuted, fontFamily: font.uiBold, fontSize: 14, marginLeft: 'auto' },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(8, 8, 12, 0.82)',

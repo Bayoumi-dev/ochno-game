@@ -6,6 +6,7 @@ import {
   PresenceMessages,
   PresenceServerMessage,
   PROTOCOL_VERSION,
+  type GameId,
   type InviteMessage,
   type InviteUpdate,
   type OnlineList,
@@ -33,7 +34,11 @@ type Member = {
   id: string;
   name: string;
   avatar: number | null;
+  /** From their saved profile (looked up here, never sent by the app). */
+  photoUrl: string | null;
   status: PresenceStatus;
+  /** The game they're at a table of; null in the menus. */
+  game: GameId | null;
   sessionId: string;
   /** Players this one blocked or was blocked by: they never see or invite each other. */
   blocked: Set<string>;
@@ -45,6 +50,7 @@ type Invite = {
   to: string;
   code: string;
   players: number;
+  game: GameId;
   timer: Delayed;
 };
 
@@ -104,12 +110,17 @@ export class PresenceRoom extends Room {
     if (previous && previous.sessionId !== client.sessionId) {
       this.clients.getById(previous.sessionId)?.leave();
     }
-    const blocked = await this.blockedIds(auth.userId);
+    const [blocked, photoUrl] = await Promise.all([
+      this.blockedIds(auth.userId),
+      this.photoOf(auth.userId),
+    ]);
     this.members.set(auth.userId, {
       id: auth.userId,
       name: auth.displayName,
       avatar: auth.avatar ?? null,
+      photoUrl,
       status: 'menu',
+      game: null,
       sessionId: client.sessionId,
       blocked,
     });
@@ -147,7 +158,14 @@ export class PresenceRoom extends Room {
     const players: OnlinePlayer[] = [];
     for (const other of this.members.values()) {
       if (other.id === member.id || member.blocked.has(other.id)) continue;
-      players.push({ id: other.id, name: other.name, avatar: other.avatar, status: other.status });
+      players.push({
+        id: other.id,
+        name: other.name,
+        avatar: other.avatar,
+        photoUrl: other.photoUrl,
+        status: other.status,
+        game: other.game,
+      });
     }
     players.sort(
       (a, b) =>
@@ -162,8 +180,10 @@ export class PresenceRoom extends Room {
     const parsed = PresenceMessages.status.safeParse(payload);
     if (!member || !parsed.success) return;
     member.status = parsed.data.status;
+    member.game = member.status === 'playing' ? (parsed.data.game ?? null) : null;
     if (parsed.data.name) member.name = parsed.data.name;
     if (parsed.data.avatar !== undefined) member.avatar = parsed.data.avatar;
+    void this.refreshPhoto(member);
     // Sitting down at a table withdraws the invites waiting for you.
     if (member.status === 'playing') {
       for (const invite of [...this.invites.values()]) {
@@ -177,7 +197,7 @@ export class PresenceRoom extends Room {
     const from = this.memberOf(client);
     const parsed = PresenceMessages.invite.safeParse(payload);
     if (!from || !parsed.success) return;
-    const { to, code, players } = parsed.data;
+    const { to, code, players, game } = parsed.data;
     const target = this.members.get(to);
     const update = (status: InviteUpdate['status']) =>
       client.send(PresenceServerMessage.inviteUpdate, { to, status } satisfies InviteUpdate);
@@ -202,12 +222,13 @@ export class PresenceRoom extends Room {
       const invite = this.invites.get(id);
       if (invite) this.closeInvite(invite, 'expired');
     }, PresenceRoom.inviteMs);
-    this.invites.set(id, { id, from: from.id, to, code, players, timer });
+    this.invites.set(id, { id, from: from.id, to, code, players, game, timer });
     this.clientOf(target)?.send(PresenceServerMessage.invite, {
       inviteId: id,
-      from: { id: from.id, name: from.name, avatar: from.avatar },
+      from: { id: from.id, name: from.name, avatar: from.avatar, photoUrl: from.photoUrl },
       code,
       players,
+      game,
       expiresInMs: PresenceRoom.inviteMs,
     } satisfies InviteMessage);
     update('sent');
@@ -265,6 +286,26 @@ export class PresenceRoom extends Room {
 
   private clientOf(member: Member): Client | undefined {
     return this.clients.getById(member.sessionId);
+  }
+
+  /**
+   * Picks up a photo changed since they came online (the app sends a status update when it
+   * comes back to the menus).
+   */
+  private async refreshPhoto(member: Member) {
+    const photoUrl = await this.photoOf(member.id);
+    if (photoUrl === member.photoUrl || this.members.get(member.id) !== member) return;
+    member.photoUrl = photoUrl;
+    this.scheduleList();
+  }
+
+  private async photoOf(userId: string): Promise<string | null> {
+    try {
+      return (await (await getStore()).getProfile(userId))?.photoUrl ?? null;
+    } catch (error) {
+      reportError(error, 'presence profile');
+      return null;
+    }
   }
 
   private async blockedIds(userId: string): Promise<Set<string>> {

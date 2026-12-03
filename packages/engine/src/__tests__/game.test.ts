@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyAction, createMatch, DECK_SIZE, type GameState } from '../index';
+import { applyAction, createMatch, DECK_SIZE, viewFor, type GameState } from '../index';
 import { act, handOf, num, ok, rejects, table, turnOf, wild, wild4 } from './helpers';
 
 const players = (n: number) => ['a', 'b', 'c', 'd'].slice(0, n).map((id) => ({ id, name: id }));
@@ -342,5 +342,151 @@ describe('ending rounds and matches', () => {
     expect(state.matchWinner).toBe('a');
     expect(events.at(-1)).toMatchObject({ type: 'matchWon', playerId: 'a' });
     expect(applyAction(state, { type: 'nextRound' }).ok).toBe(false);
+  });
+
+  it('ends the match after one round when singleRound is on, whatever the points', () => {
+    const last = num('moss', 3);
+    // b's last card is a 0: the round is worth 0 points, still a win.
+    const s = table(
+      { hands: { a: [last], b: [num('tide', 0)] } },
+      { rules: { singleRound: true, targetScore: 500 } },
+    );
+    const { state, events } = ok(s, { type: 'play', playerId: 'a', cardId: last.id });
+    expect(state).toMatchObject({ status: 'matchOver', matchWinner: 'a' });
+    expect(events.at(-1)).toMatchObject({ type: 'matchWon', playerId: 'a' });
+  });
+});
+
+describe('leaving the match (forfeit)', () => {
+  it('ends a two-player match at once: the other player wins', () => {
+    const { state: s } = createMatch({ players: players(2), seed: 5 });
+    const leaver = turnOf(s) === 'a' ? 'b' : 'a';
+    const handSize = handOf(s, leaver).length;
+    const { state, events } = ok(s, { type: 'forfeit', playerId: leaver });
+    const winner = leaver === 'a' ? 'b' : 'a';
+    expect(events).toEqual([
+      { type: 'playerLeft', playerId: leaver },
+      { type: 'matchWon', playerId: winner, scores: { a: 0, b: 0 } },
+    ]);
+    expect(state).toMatchObject({ status: 'matchOver', matchWinner: winner, out: [leaver] });
+    expect(handOf(state, leaver)).toEqual([]);
+    expect(state.round.drawPile).toHaveLength(s.round.drawPile.length + handSize);
+    expect(totalCards(state)).toBe(DECK_SIZE);
+    rejects(state, { type: 'forfeit', playerId: winner }, 'notPlaying');
+  });
+
+  it('works on their own turn too', () => {
+    const s = table({ hands: { a: [num('moss', 1)], b: [num('moss', 2)] } });
+    const { state } = ok(s, { type: 'forfeit', playerId: 'a' });
+    expect(state).toMatchObject({ status: 'matchOver', matchWinner: 'b' });
+  });
+
+  it('lets three players go on with two, skipping the one who left', () => {
+    const s = table({
+      hands: { a: [num('moss', 1), num('moss', 7)], b: [num('tide', 2)], c: [num('moss', 3)] },
+    });
+    const left = ok(s, { type: 'forfeit', playerId: 'b' });
+    let state = left.state;
+    expect(left.events).toEqual([{ type: 'playerLeft', playerId: 'b' }]);
+    expect(viewFor(state, 'a').players.map((p) => p.left)).toEqual([false, true, false]);
+    expect(state.status).toBe('playing');
+    expect(turnOf(state)).toBe('a');
+    expect(state.round.drawPile).toHaveLength(1);
+
+    ({ state } = ok(state, { type: 'play', playerId: 'a', cardId: handOf(state, 'a')[0]!.id }));
+    expect(turnOf(state)).toBe('c');
+    rejects(state, { type: 'draw', playerId: 'b' }, 'unknownPlayer');
+    rejects(state, { type: 'callOchno', playerId: 'b' }, 'unknownPlayer');
+    rejects(state, { type: 'forfeit', playerId: 'b' }, 'unknownPlayer');
+    ({ state } = ok(state, { type: 'play', playerId: 'c', cardId: handOf(state, 'c')[0]!.id }));
+    expect(state.status).toBe('roundOver');
+  });
+
+  it('moves the turn on when they leave on their turn, and drops a stacked penalty', () => {
+    const s = table(
+      { hands: { a: [num('moss', 1)], b: [num('tide', 2)], c: [num('moss', 3)] }, pendingDraw: 4 },
+      { rules: { stackDraws: true } },
+    );
+    const { state, events } = ok(s, { type: 'forfeit', playerId: 'a' });
+    expect(events).toEqual([
+      { type: 'playerLeft', playerId: 'a' },
+      { type: 'turnStarted', playerId: 'b' },
+    ]);
+    expect(state.round.pendingDraw).toBe(0);
+    expect(state.round.drawnCardId).toBeNull();
+  });
+
+  it('follows the direction and makes Reverse a Skip once two are left', () => {
+    const rev = act('moss', 'reverse');
+    const s = table({
+      hands: {
+        a: [rev, num('moss', 4)],
+        b: [num('tide', 2)],
+        c: [num('moss', 3)],
+        d: [num('volt', 1)],
+      },
+      direction: -1,
+    });
+    let { state } = ok(s, { type: 'forfeit', playerId: 'd' });
+    // Going backwards from a, d is skipped: c is next.
+    ({ state } = ok(state, { type: 'play', playerId: 'a', cardId: num4(state) }));
+    expect(turnOf(state)).toBe('c');
+
+    const two = ok(
+      table({ hands: { a: [rev, num('moss', 4)], b: [num('tide', 2)], c: [num('moss', 3)] } }),
+      {
+        type: 'forfeit',
+        playerId: 'c',
+      },
+    ).state;
+    const { state: after, events } = ok(two, { type: 'play', playerId: 'a', cardId: rev.id });
+    expect(events.map((e) => e.type)).toEqual(['cardPlayed', 'turnSkipped', 'turnStarted']);
+    expect(turnOf(after)).toBe('a');
+
+    function num4(st: GameState) {
+      return handOf(st, 'a').find((c) => c.kind === 'number')!.id;
+    }
+  });
+
+  it('closes an open catch on the player who left', () => {
+    const s = table({
+      hands: { a: [num('moss', 1)], b: [num('tide', 2)], c: [num('moss', 3)] },
+      ochnoVulnerable: 'c',
+      ochnoCalled: ['c'],
+    });
+    const { state } = ok(s, { type: 'forfeit', playerId: 'c' });
+    expect(state.round.ochnoVulnerable).toBeNull();
+    expect(state.round.ochnoCalled).toEqual([]);
+    rejects(state, { type: 'catchOchno', playerId: 'a', targetId: 'c' }, 'cannotCatch');
+  });
+
+  it('works between rounds, and later deals skip the player who left', () => {
+    const last = num('moss', 3);
+    const s = table({
+      hands: { a: [last], b: [num('tide', 9)], c: [num('volt', 1)] },
+      dealer: 0,
+    });
+    let { state } = ok(s, { type: 'play', playerId: 'a', cardId: last.id });
+    expect(state.status).toBe('roundOver');
+    ({ state } = ok(state, { type: 'forfeit', playerId: 'b' }));
+    expect(state.status).toBe('roundOver');
+    ({ state } = ok(state, { type: 'nextRound' }));
+    // The deal passes from a to c (b is out), and b gets no cards.
+    expect(state.round.dealer).toBe(2);
+    expect(handOf(state, 'b')).toEqual([]);
+    expect(handOf(state, 'a').length).toBeGreaterThanOrEqual(7);
+    expect(handOf(state, 'c').length).toBeGreaterThanOrEqual(7);
+    expect(turnOf(state)).not.toBe('b');
+    expect(totalCards(state)).toBe(DECK_SIZE);
+  });
+
+  it('wins the match for the last player even mid-round', () => {
+    const s = table({ hands: { a: [num('moss', 1)], b: [num('tide', 2)], c: [num('moss', 3)] } });
+    s.scores = { a: 120, b: 30, c: 0 };
+    let { state } = ok(s, { type: 'forfeit', playerId: 'a' });
+    const { state: over, events } = ok(state, { type: 'forfeit', playerId: 'b' });
+    state = over;
+    expect(state).toMatchObject({ status: 'matchOver', matchWinner: 'c', out: ['a', 'b'] });
+    expect(events.at(-1)).toEqual({ type: 'matchWon', playerId: 'c', scores: s.scores });
   });
 });

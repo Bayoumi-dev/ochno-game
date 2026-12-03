@@ -9,12 +9,17 @@ import {
   isRoomCode,
   JOIN_BLOCKED,
   MeResponse,
+  PHOTO_MAX_BYTES,
+  PhotoResponse,
+  RoomListResponse,
   PRESENCE_ROOM_NAME,
   PROTOCOL_VERSION,
   QUICK_FILL_SECONDS,
   QUICK_ROOM_NAME,
   ROOM_NAME,
   TURN_SECONDS,
+  type ChatHistoryMessage,
+  type ChatMessage,
   type EmoteMessage,
   type ErrorMessage,
   type InviteMessage,
@@ -28,9 +33,15 @@ import {
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import app from '../src/app.config';
-import { OchnoRoom } from '../src/rooms/OchnoRoom';
+import { OchnoRoom, RECONNECT_SECONDS } from '../src/rooms/OchnoRoom';
 import { PresenceRoom } from '../src/rooms/PresenceRoom';
-import { openLocalDatabase, setStore, SqlStore } from '../src/store';
+import {
+  openLocalDatabase,
+  setPhotoStorage,
+  setStore,
+  SqlStore,
+  type PhotoStorage,
+} from '../src/store';
 
 /** A stable development identity per test player: "dev:<uuid from the name>". */
 function devToken(name: string): string {
@@ -56,6 +67,8 @@ class Player {
   views: StateMessage[] = [];
   errors: ErrorMessage[] = [];
   emotes: EmoteMessage[] = [];
+  chat: ChatMessage[] = [];
+  chatHistory: ChatMessage[] | null = null;
   private random = createRandom(7);
   autoplay = false;
 
@@ -70,8 +83,8 @@ class Player {
     return this.views.at(-1)?.view;
   }
 
-  async create(players?: number) {
-    this.attach(await this.sdk.create(ROOM_NAME, this.joinOptions(players)));
+  async create(players?: number, extra: Record<string, unknown> = {}) {
+    this.attach(await this.sdk.create(ROOM_NAME, { ...this.joinOptions(players), ...extra }));
     await until(() => this.code !== '');
     return this.code;
   }
@@ -124,16 +137,24 @@ class Player {
     room.onMessage('lobby', (m: LobbyState) => (this.lobby = m));
     room.onMessage('error', (m: ErrorMessage) => this.errors.push(m));
     room.onMessage('emote', (m: EmoteMessage) => this.emotes.push(m));
+    room.onMessage('chat', (m: ChatMessage) => this.chat.push(m));
+    room.onMessage('chatHistory', (m: ChatHistoryMessage) => (this.chatHistory = m.messages));
     room.onMessage('state', (m: StateMessage) => {
       this.views.push(m);
-      if (this.autoplay) this.move(m.view);
+      // Acts on the newest table only, after any burst of queued updates.
+      if (this.autoplay) setTimeout(() => this.autoplay && this.move(this.view!), 0);
     });
   }
 
   /** Plays like a normal-level bot, through the real protocol. */
+  /** The state version last acted on: once per version, or a slow test floods the server. */
+  private actedOn = -1;
+
   private move(view: PlayerView) {
+    if (view.version === this.actedOn) return;
     const action = chooseBotAction(view, 'normal', this.random);
     if (!action || action.type === 'nextRound') return;
+    this.actedOn = view.version;
     const stateVersion = view.version;
     switch (action.type) {
       case 'play':
@@ -231,6 +252,8 @@ describe('Ochno server', () => {
     store = new SqlStore(await openLocalDatabase(), { localAccounts: true });
     setStore(store);
     OchnoRoom.botSpeed = 0.005;
+    // Most tests here play several rounds; the one-round match has its own test.
+    OchnoRoom.singleRound = false;
     server = await boot(app);
   });
   afterAll(async () => {
@@ -240,7 +263,9 @@ describe('Ochno server', () => {
     await server.cleanup();
     OchnoRoom.turnMs = TURN_SECONDS * 1000;
     OchnoRoom.quickFillMs = QUICK_FILL_SECONDS * 1000;
+    OchnoRoom.reconnectSeconds = RECONNECT_SECONDS;
     PresenceRoom.inviteMs = INVITE_SECONDS * 1000;
+    setPhotoStorage(null);
   });
 
   it('quick match only seats players at tables of the size they chose', async () => {
@@ -429,18 +454,80 @@ describe('Ochno server', () => {
     expect(turn.errors[0]!.code).toBe('staleState');
   });
 
-  it('lets a bot take over when a player leaves mid-game', async () => {
-    const maya = new Player('Maya');
-    const omar = new Player('Omar');
-    maya.autoplay = true;
+  it('ends a two-player match when one leaves: the other wins, the leaver loses', async () => {
+    const maya = new Player('Maya Stays');
+    const omar = new Player('Omar Leaves');
     const code = await maya.create();
     await omar.join(code);
     maya.room.send('start', START);
     await until(() => omar.view !== undefined);
     await omar.room.leave();
 
-    await until(() => maya.lobby?.seats[1]?.away === 'left');
-    await until(() => roundOver(maya), 30_000);
+    await until(() => maya.view?.status === 'matchOver');
+    expect(maya.view!.matchWinnerId).toBe(maya.id);
+    expect(maya.view!.players[1]).toMatchObject({ id: omar.id, left: true, cardCount: 0 });
+    const events = maya.views.at(-1)!.events;
+    expect(events.map((e) => e.type)).toEqual(['playerLeft', 'matchWon']);
+    await until(() => maya.lobby?.seats[1]?.left === true);
+    expect(maya.lobby!.seats[1]).toMatchObject({ away: null, connected: false });
+
+    // Recorded: a win for Maya, a loss (last place) for Omar.
+    await eventually(async () => (await store.getMe(omar.id)).history[0]?.tableCode === code);
+    expect((await store.getMe(omar.id)).history[0]).toMatchObject({ won: false, placement: 2 });
+    expect((await store.getMe(maya.id)).history[0]).toMatchObject({ won: true, placement: 1 });
+
+    // He can't sit back down, and a rematch needs a second player.
+    await expect(new Player('Omar Leaves').join(code)).rejects.toMatchObject({ code: 403 });
+    maya.room.send('rematch', {});
+    await until(() => maya.errors.some((e) => e.code === 'notEnoughPlayers'));
+  });
+
+  it('lets the other two play on when one of three leaves', async () => {
+    // A short clock keeps the round going if a flooding test client gets disconnected.
+    OchnoRoom.turnMs = 400;
+    const maya = new Player('Maya');
+    const omar = new Player('Omar');
+    const lin = new Player('Lin');
+    maya.autoplay = omar.autoplay = true;
+    const code = await maya.create();
+    await omar.join(code);
+    await lin.join(code);
+    maya.room.send('start', START);
+    await until(() => lin.view !== undefined);
+    await lin.room.leave();
+
+    await until(() => maya.lobby?.seats[2]?.left === true);
+    await until(() => maya.views.some((m) => m.events.some((e) => e.type === 'playerLeft')));
+    expect(maya.view!.players[2]!.left).toBe(true);
+    expect(maya.view!.status).not.toBe('matchOver');
+    // Nobody plays Lin's seat: the round goes on between Maya and Omar. (Watched on the
+    // server: on a busy machine a test phone may drop and miss the last update.)
+    const room = server.getRoomById<OchnoRoom>(code);
+    await until(() => room.game!.status === 'roundOver', 30_000);
+    expect(room.game!.round.hands[lin.id]).toEqual([]);
+    const events = maya.views.flatMap((m) => m.events);
+    const afterLeaving = events.slice(events.findIndex((e) => e.type === 'playerLeft'));
+    const turns = afterLeaving.filter((e) => e.type === 'turnStarted');
+    expect(turns.length).toBeGreaterThan(0);
+    expect(turns.every((e) => e.type === 'turnStarted' && e.playerId !== lin.id)).toBe(true);
+  }, 40_000);
+
+  it('counts a disconnect that never comes back as leaving', async () => {
+    OchnoRoom.reconnectSeconds = 0.5;
+    const maya = new Player('Maya Drop');
+    const omar = new Player('Omar Drop');
+    const code = await maya.create();
+    await omar.join(code);
+    maya.room.send('start', START);
+    await until(() => omar.view !== undefined);
+
+    await omar.kill();
+    await until(() => maya.lobby?.seats[1]?.connected === false);
+    expect(maya.lobby!.seats[1]!.left).toBe(false);
+    await until(() => maya.view?.status === 'matchOver');
+    expect(maya.view!.matchWinnerId).toBe(maya.id);
+    expect(maya.lobby!.seats[1]!.left).toBe(true);
+    expect(code).toBeTruthy();
   });
 
   it('draws and passes for a player who runs out of time, then lets a bot take over', async () => {
@@ -491,21 +578,17 @@ describe('Ochno server', () => {
     expect(back.view!.hand.length).toBeGreaterThan(0);
   });
 
-  it('lets a player who left rejoin their seat with the table code', async () => {
-    const maya = new Player('Maya');
-    const omar = new Player('Omar');
-    const code = await maya.create();
-    await omar.join(code);
-    maya.room.send('start', START);
-    await until(() => omar.view !== undefined);
-    await omar.room.leave();
-    await until(() => maya.lobby?.seats[1]?.away === 'left');
+  it('records only bots left playing at once, with the leaver last', async () => {
+    const maya = new Player('Maya Alone');
+    const code = await maya.create(3);
+    maya.room.send('start', { ...START, fillWithBots: true });
+    await until(() => maya.view !== undefined);
+    await maya.room.leave();
 
-    const again = new Player('Omar');
-    await again.join(code);
-    await until(() => maya.lobby?.seats[1]?.away === null);
-    await until(() => again.view !== undefined);
-    expect(again.view!.you).toBe(omar.id);
+    await eventually(async () => (await store.getMe(maya.id)).history[0]?.tableCode === code);
+    const entry = (await store.getMe(maya.id)).history[0]!;
+    expect(entry).toMatchObject({ won: false, placement: 3 });
+    expect(entry.players.at(-1)).toMatchObject({ id: maya.id });
   });
 
   it('quick match seats players together and fills the rest with bots', async () => {
@@ -570,18 +653,157 @@ describe('Ochno server', () => {
     const code = await maya.create();
     await omar.join(code);
 
-    maya.room.send('emote', { emote: 'gg' });
+    maya.room.send('emote', { emote: 'clap' });
     maya.room.send('emote', { emote: 'wow' }); // inside the cooldown
-    maya.room.send('emote', { emote: 'shout in caps' }); // not a preset
-    omar.room.send('emote', { emote: 'haha' });
+    maya.room.send('emote', { emote: 'gg' }); // an old text emote: not on the list any more
+    omar.room.send('emote', { emote: 'laugh' });
     await until(() => omar.emotes.length === 2);
     await new Promise((r) => setTimeout(r, 100));
 
     expect(omar.emotes).toEqual([
-      { playerId: maya.id, emote: 'gg' },
-      { playerId: omar.id, emote: 'haha' },
+      { playerId: maya.id, emote: 'clap' },
+      { playerId: omar.id, emote: 'laugh' },
     ]);
     expect(maya.emotes).toHaveLength(2);
+  });
+
+  it('chats at the table, with a rate limit and the history for newcomers', async () => {
+    const maya = new Player('Maya');
+    const omar = new Player('Omar');
+    const code = await maya.create();
+    await omar.join(code);
+    await until(() => omar.chatHistory !== null);
+    expect(omar.chatHistory).toEqual([]);
+
+    maya.room.send('chat', { text: '  hello table  ' });
+    maya.room.send('chat', { text: 'again' }); // inside 1.5 s
+    maya.room.send('chat', { text: 'two\nlines' }); // invalid
+    maya.room.send('chat', { text: 'x'.repeat(121) }); // invalid
+    await until(() => omar.chat.length === 1 && maya.errors.length === 3);
+    expect(omar.chat[0]).toMatchObject({ playerId: maya.id, name: 'Maya', text: 'hello table' });
+    expect(typeof omar.chat[0]!.at).toBe('number');
+    expect(maya.chat).toEqual(omar.chat);
+    expect(maya.errors.map((e) => e.code).sort()).toEqual([
+      'chatTooFast',
+      'invalidMessage',
+      'invalidMessage',
+    ]);
+
+    // Someone sitting down gets what was said so far.
+    const lin = new Player('Lin');
+    await lin.join(code);
+    await until(() => lin.chatHistory !== null);
+    expect(lin.chatHistory).toEqual(omar.chat);
+  });
+
+  it("doesn't deliver chat between players who blocked each other", async () => {
+    const maya = new Player('Maya Chat Blocker');
+    const omar = new Player('Omar Chat Blocked');
+    const lin = new Player('Lin Chat');
+    const code = await maya.create();
+    await omar.join(code);
+    await lin.join(code);
+    // Blocked once already seated together.
+    await store.block(maya.id, { playerId: omar.id, name: 'Omar' });
+
+    omar.room.send('chat', { text: 'hi all' });
+    maya.room.send('chat', { text: 'hi lin' });
+    await until(() => lin.chat.length === 2);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(maya.chat.map((m) => m.text)).toEqual(['hi lin']);
+    expect(omar.chat.map((m) => m.text)).toEqual(['hi all']);
+
+    // Nor in the history when one of them comes back.
+    await omar.kill();
+    const back = new Player('Omar Chat Blocked');
+    await back.join(code);
+    await until(() => back.chatHistory !== null);
+    expect(back.chatHistory!.map((m) => m.text)).toEqual(['hi all']);
+  });
+
+  it('names tables and keeps quick match out of the room list', async () => {
+    const maya = new Player('Maya');
+    await maya.create(2, { visibility: 'public', roomName: 'Friday cards' });
+    await until(() => maya.lobby !== null);
+    expect(maya.lobby).toMatchObject({ visibility: 'public', name: 'Friday cards' });
+
+    const omar = new Player('Omar');
+    await omar.create(2);
+    await until(() => omar.lobby !== null);
+    expect(omar.lobby).toMatchObject({ visibility: 'private', name: "Omar's table" });
+
+    const res = await api('/rooms?game=ochno', null);
+    const list = RoomListResponse.parse(await res.json());
+    expect(list.rooms.map((r) => r.name)).toEqual(['Friday cards']);
+    expect((await api('/rooms?game=chess', null)).status).toBe(400);
+  });
+
+  it('shows profile photos at tables and in the online list, from the profile only', async () => {
+    const url = 'https://photos.example/maya.jpg';
+    const mayaId = devToken('Maya Photo').slice(4);
+    await store.setPhotoUrl(mayaId, url);
+
+    const maya = new Player('Maya Photo');
+    const omar = new Player('Omar No Photo');
+    const code = await maya.create(2, { photoUrl: 'https://evil.example/x.jpg' });
+    await omar.join(code);
+    await until(() => omar.lobby?.seats.length === 2);
+    expect(omar.lobby!.seats.map((s) => s.photoUrl)).toEqual([url, null]);
+
+    const online = await new Online('Omar No Photo').connect();
+    const mayaOnline = await new Online('Maya Photo').connect();
+    await until(() => online.list?.players.some((p) => p.name === 'Maya Photo') === true);
+    expect(online.list!.players.find((p) => p.name === 'Maya Photo')!.photoUrl).toBe(url);
+    mayaOnline.room.send('invite', { to: online.id, code, players: 2 });
+    await until(() => online.invites.length === 1);
+    expect(online.invites[0]!.from.photoUrl).toBe(url);
+  });
+
+  it('takes a JPEG profile photo, turns away anything else, and replaces the old one', async () => {
+    const stored = new Map<string, Uint8Array>();
+    const storage: PhotoStorage = {
+      upload: async (userId, jpeg) => {
+        const url = `https://photos.example/${userId}/${stored.size}.jpg`;
+        stored.set(url, jpeg);
+        return url;
+      },
+      remove: async (url) => void stored.delete(url),
+    };
+    const token = devToken('Photo Maya');
+    const put = (image: string, t: string | null = token) =>
+      api('/me/photo', t, { method: 'PUT', body: JSON.stringify({ image }) });
+    const jpeg = (size: number) => {
+      const bytes = Buffer.alloc(size, 7);
+      bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+      return bytes.toString('base64');
+    };
+
+    expect((await put(jpeg(100), null)).status).toBe(401);
+    // No storage configured (development): photos aren't available.
+    expect((await put(jpeg(100))).status).toBe(503);
+    setPhotoStorage(storage);
+
+    expect((await put(jpeg(PHOTO_MAX_BYTES + 1))).status).toBe(413);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]).toString('base64');
+    expect((await put(png)).status).toBe(415);
+    expect((await put('not base64!')).status).toBe(400);
+    expect(stored.size).toBe(0);
+
+    let res = await put(`data:image/jpeg;base64,${jpeg(PHOTO_MAX_BYTES)}`);
+    expect(res.status).toBe(200);
+    const first = PhotoResponse.parse(await res.json()).photoUrl!;
+    expect(stored.has(first)).toBe(true);
+    expect(MeResponse.parse(await (await api('/me', token)).json()).photoUrl).toBe(first);
+
+    res = await put(jpeg(2000));
+    const second = PhotoResponse.parse(await res.json()).photoUrl!;
+    await until(() => !stored.has(first));
+    expect([...stored.keys()]).toEqual([second]);
+
+    res = await api('/me/photo', token, { method: 'DELETE' });
+    expect(PhotoResponse.parse(await res.json())).toEqual({ photoUrl: null });
+    await until(() => stored.size === 0);
+    expect(MeResponse.parse(await (await api('/me', token)).json()).photoUrl).toBeNull();
   });
 
   it('keeps blocked players apart, at private tables and in quick match', async () => {

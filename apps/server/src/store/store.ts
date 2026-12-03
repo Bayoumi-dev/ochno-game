@@ -30,11 +30,21 @@ export type MatchRecord = {
 
 export type ProfileUpdate = { displayName?: string; avatar?: number };
 
+/** What tables and the online list show of a player, read from their saved profile. */
+export type Profile = { displayName: string; avatar: number | null; photoUrl: string | null };
+
 /** Everything the game server keeps about players. */
 export interface Store {
   getMe(userId: string): Promise<MeResponse>;
   /** Updates the name and/or picture; a missing field keeps its value. */
   saveProfile(userId: string, profile: ProfileUpdate): Promise<void>;
+  /** The saved profile, or null when the player has none yet. */
+  getProfile(userId: string): Promise<Profile | null>;
+  /**
+   * Sets the profile photo's URL (null removes it). False when the player has no account
+   * to save it on (test identities on staging).
+   */
+  setPhotoUrl(userId: string, photoUrl: string | null): Promise<boolean>;
   recordMatch(match: MatchRecord): Promise<void>;
   block(userId: string, request: BlockRequest): Promise<void>;
   unblock(userId: string, blockedId: string): Promise<void>;
@@ -88,8 +98,8 @@ export class SqlStore implements Store {
 
   async getMe(userId: string): Promise<MeResponse> {
     const [profile, stats, history, blocked] = await Promise.all([
-      this.db.query<{ display_name: string; avatar: number | null }>(
-        'select display_name, avatar from public.profiles where id = $1',
+      this.db.query<{ display_name: string; avatar: number | null; photo_url: string | null }>(
+        'select display_name, avatar, photo_url from public.profiles where id = $1',
         [userId],
       ),
       this.db.query<StatsRow>('select * from public.player_stats where player_id = $1', [userId]),
@@ -117,6 +127,7 @@ export class SqlStore implements Store {
       id: userId,
       displayName: profile.rows[0]?.display_name ?? null,
       avatar: profile.rows[0]?.avatar ?? null,
+      photoUrl: profile.rows[0]?.photo_url ?? null,
       stats: {
         matchesPlayed: s?.matches_played ?? 0,
         matchesWon: s?.matches_won ?? 0,
@@ -153,6 +164,29 @@ export class SqlStore implements Store {
          updated_at = now()`,
       [userId, displayName ?? null, avatar ?? null],
     );
+  }
+
+  async getProfile(userId: string): Promise<Profile | null> {
+    if (!UUID.test(userId)) return null;
+    const { rows } = await this.db.query<{
+      display_name: string;
+      avatar: number | null;
+      photo_url: string | null;
+    }>('select display_name, avatar, photo_url from public.profiles where id = $1', [userId]);
+    const row = rows[0];
+    return row
+      ? { displayName: row.display_name, avatar: row.avatar, photoUrl: row.photo_url }
+      : null;
+  }
+
+  async setPhotoUrl(userId: string, photoUrl: string | null): Promise<boolean> {
+    if (!(await this.accounts([userId])).has(userId)) return false;
+    await this.db.query(
+      `insert into public.profiles (id, display_name, photo_url) values ($1, 'Player', $2)
+       on conflict (id) do update set photo_url = excluded.photo_url, updated_at = now()`,
+      [userId, photoUrl],
+    );
+    return true;
   }
 
   async recordMatch(match: MatchRecord): Promise<void> {

@@ -31,7 +31,7 @@ tar -C "$root" -czf - \
   --exclude=node_modules --exclude=.data \
   Dockerfile .dockerignore package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json \
   apps/server/package.json apps/server/src apps/server/tsconfig.json \
-  apps/mobile/package.json packages/engine packages/protocol \
+  apps/mobile/package.json packages/engine packages/protocol packages/ludo packages/fight \
   deploy/vps/compose.yml deploy/vps/Caddyfile |
   ssh "${ssh_opts[@]}" "$target" "mkdir -p $remote && rm -rf $remote/apps $remote/packages && tar -C $remote -xzf -"
 

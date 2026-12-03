@@ -87,7 +87,7 @@ function bestCard(view: PlayerView, playable: Card[], level: BotLevel, random: (
     if (threatened) {
       if (card.kind === 'skip' || card.kind === 'drawTwo') score += 15;
       if (card.kind === 'wildDrawFour') score += level === 'hard' ? 30 : 18;
-      if (card.kind === 'reverse' && view.players.length > 2) score += 8;
+      if (card.kind === 'reverse' && view.players.filter((p) => !p.left).length > 2) score += 8;
     }
 
     if (score > bestScore) {
@@ -106,10 +106,15 @@ function chooseSuit(view: PlayerView, played: Card, level: BotLevel, random: () 
   return best;
 }
 
+/** The player after the one on turn, skipping players who left. */
 function nextPlayer(view: PlayerView): PlayerSummary {
   const n = view.players.length;
-  const seat = view.players.findIndex((p) => p.id === view.turnPlayerId);
-  return view.players[(((seat + view.direction) % n) + n) % n]!;
+  let seat = view.players.findIndex((p) => p.id === view.turnPlayerId);
+  for (let i = 0; i < n; i++) {
+    seat = (((seat + view.direction) % n) + n) % n;
+    if (!view.players[seat]!.left) break;
+  }
+  return view.players[seat]!;
 }
 
 function suitCounts(hand: readonly Card[]): Record<Suit, number> {

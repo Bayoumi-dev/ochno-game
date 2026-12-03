@@ -1,4 +1,4 @@
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 
 import { Button, ToggleRow } from '@/components/ui';
 import { CONTENT_MAX_WIDTH, color, font, space } from '@/design/tokens';
@@ -24,7 +24,7 @@ export function MenuSheet({ visible, online, onResume, onLeave }: Props) {
       navigationBarTranslucent
     >
       <Pressable style={styles.backdrop} onPress={onResume} accessibilityLabel="Close menu" />
-      <View style={styles.sheet}>
+      <ScrollView style={styles.sheet} contentContainerStyle={styles.content}>
         <Text style={styles.title} accessibilityRole="header">
           Menu
         </Text>
@@ -32,6 +32,11 @@ export function MenuSheet({ visible, online, onResume, onLeave }: Props) {
           label="Sound"
           value={settings.sound}
           onChange={(sound) => settings.set({ sound })}
+        />
+        <ToggleRow
+          label="Music"
+          value={settings.music}
+          onChange={(music) => settings.set({ music })}
         />
         <ToggleRow
           label="Vibration"
@@ -50,10 +55,12 @@ export function MenuSheet({ visible, online, onResume, onLeave }: Props) {
         <Pressable onPress={onLeave} accessibilityRole="button" style={styles.leave}>
           <Text style={styles.leaveText}>{online ? 'Leave table' : 'Leave game'}</Text>
           <Text style={styles.leaveHint}>
-            {online ? 'A bot takes your seat so the others can finish.' : 'This game will end.'}
+            {online
+              ? 'Leaving counts as a loss. The others play on without you.'
+              : 'This game will end.'}
           </Text>
         </Pressable>
-      </View>
+      </ScrollView>
     </Modal>
   );
 }
@@ -64,13 +71,14 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: CONTENT_MAX_WIDTH,
     alignSelf: 'center',
+    flexGrow: 0,
+    // On a phone held sideways it's taller than the screen: it scrolls.
+    maxHeight: '88%',
     backgroundColor: color.surface,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    padding: space.lg,
-    paddingBottom: space.xl + space.md,
-    gap: space.xs,
   },
+  content: { padding: space.lg, paddingBottom: space.xl + space.md, gap: space.xs },
   title: { color: color.text, fontFamily: font.uiBold, fontSize: 24, marginBottom: space.sm },
   resume: { marginTop: space.md },
   leave: { alignItems: 'center', paddingVertical: space.md, marginTop: space.xs },

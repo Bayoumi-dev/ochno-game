@@ -8,8 +8,10 @@ export type Direction = 1 | -1;
 export type Rules = {
   /** Cards dealt to each player. */
   handSize: number;
-  /** First player to reach this score wins the match. */
+  /** First player to reach this score wins the match (when `singleRound` is off). */
   targetScore: number;
+  /** One round is the whole match: whoever empties their hand first wins. No points race. */
+  singleRound: boolean;
   /** +2 can be answered with +2 or +4, and +4 with +4; the total passes on. */
   stackDraws: boolean;
   /** When you have nothing to play, keep drawing until you can play. */
@@ -19,6 +21,7 @@ export type Rules = {
 export const DEFAULT_RULES: Rules = {
   handSize: 7,
   targetScore: 500,
+  singleRound: false,
   stackDraws: false,
   drawUntilPlayable: false,
 };
@@ -66,6 +69,11 @@ export type GameState = {
   round: RoundState;
   rng: RngState;
   matchWinner: PlayerId | null;
+  /**
+   * Players who left the match (forfeited), in the order they left. They stay in `players`
+   * (seat order doesn't change) but are skipped: no cards, no turns, never dealt in again.
+   */
+  out: PlayerId[];
 };
 
 export type Action =
@@ -74,7 +82,13 @@ export type Action =
   | { type: 'pass'; playerId: PlayerId }
   | { type: 'callOchno'; playerId: PlayerId }
   | { type: 'catchOchno'; playerId: PlayerId; targetId: PlayerId }
-  | { type: 'nextRound' };
+  | { type: 'nextRound' }
+  /**
+   * The player leaves the match and loses it. Their hand goes face down under the draw pile
+   * and they are skipped from then on; if one player is left, that player wins the match.
+   * The server sends it for a player who leaves; it is never a client message.
+   */
+  | { type: 'forfeit'; playerId: PlayerId };
 
 export type DrawReason = 'draw' | 'penalty' | 'ochnoPenalty';
 
@@ -91,7 +105,9 @@ export type GameEvent =
   | { type: 'ochnoCalled'; playerId: PlayerId }
   | { type: 'ochnoCaught'; playerId: PlayerId; targetId: PlayerId }
   | { type: 'roundWon'; playerId: PlayerId; points: number; scores: Record<PlayerId, number> }
-  | { type: 'matchWon'; playerId: PlayerId; scores: Record<PlayerId, number> };
+  | { type: 'matchWon'; playerId: PlayerId; scores: Record<PlayerId, number> }
+  /** The player left the match (forfeit). A `matchWon` follows when one player is left. */
+  | { type: 'playerLeft'; playerId: PlayerId };
 
 export type GameErrorCode =
   | 'notPlaying'

@@ -18,6 +18,7 @@ import { Avatar, AVATARS } from '@/components/Avatar';
 import { BackLink, Button, SectionLabel } from '@/components/ui';
 import { CONTENT_MAX_WIDTH, color, font, radius, space } from '@/design/tokens';
 import { useAccount } from '@/game/account';
+import { pickPhoto } from '@/game/photo';
 import { usePresence } from '@/game/presence';
 import { api, ApiError } from '@/net/api';
 import {
@@ -28,7 +29,9 @@ import {
   linkGoogle,
   loadAvatar,
   loadDisplayName,
+  loadPhotoUrl,
   saveAvatar,
+  savePhotoUrl,
   saveDisplayName,
   sendEmailLinkCode,
   sendEmailSignInCode,
@@ -42,7 +45,10 @@ export default function Profile() {
   const [name, setName] = useState('');
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [avatar, setAvatar] = useState<number | null>(null);
+  const [photo, setPhoto] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
 
   const reload = useCallback(() => {
     void loadDisplayName().then(setName);
@@ -50,11 +56,17 @@ export default function Profile() {
     void (async () => {
       const local = await loadAvatar();
       setAvatar(local);
+      setPhoto(await loadPhotoUrl());
       await refresh();
       // The server is the source of truth once it knows a picture (e.g. after signing in on a
       // new phone); before that, it learns the one this phone picked.
       const me = useAccount.getState().me;
       if (!me) return;
+      // Your photo lives on the server: follow it (it may have changed on another phone).
+      if (me.photoUrl !== (await loadPhotoUrl())) {
+        await savePhotoUrl(me.photoUrl);
+        setPhoto(me.photoUrl);
+      }
       if (me.avatar !== null && me.avatar !== local) {
         await saveAvatar(me.avatar);
         setAvatar(me.avatar);
@@ -70,11 +82,36 @@ export default function Profile() {
     setPicking(false);
     setAvatar(next);
     void saveAvatar(next);
+    // A drawn picture replaces your photo.
+    if (photo) {
+      setPhoto(null);
+      void savePhotoUrl(null);
+      void api.deletePhoto().catch(() => undefined);
+    }
     usePresence.getState().setStatus('menu', { avatar: next });
     void api
       .rename({ avatar: next })
       .then(() => refresh())
       .catch(() => undefined);
+  };
+
+  const takePhoto = async (source: 'camera' | 'gallery') => {
+    setPhotoError(null);
+    try {
+      const image = await pickPhoto(source);
+      if (!image) return;
+      setUploading(true);
+      const { photoUrl } = await api.uploadPhoto(image);
+      await savePhotoUrl(photoUrl);
+      setPhoto(photoUrl);
+      setPicking(false);
+      // Tells the online list to look your picture up again.
+      if (avatar !== null) usePresence.getState().setStatus('menu', { avatar });
+    } catch (e) {
+      setPhotoError(e instanceof Error ? e.message : 'Could not use that photo.');
+    } finally {
+      setUploading(false);
+    }
   };
 
   const stats = me?.stats;
@@ -96,12 +133,52 @@ export default function Profile() {
               accessibilityLabel="Change your picture"
               style={({ pressed }) => pressed && styles.pressed}
             >
-              <Avatar id={me?.id ?? name} name={name || '?'} avatar={avatar} size={88} />
+              <Avatar
+                id={me?.id ?? name}
+                name={name || '?'}
+                avatar={avatar}
+                photoUrl={photo}
+                size={88}
+              />
+              {uploading && (
+                <View style={styles.uploading}>
+                  <ActivityIndicator color={color.white} />
+                </View>
+              )}
               <View style={styles.editBadge}>
                 <Text style={styles.editBadgeText}>✎</Text>
               </View>
             </Pressable>
-            {picking && <AvatarPicker selected={avatar} onChoose={choose} />}
+            {picking && (
+              <View style={styles.pickerBox}>
+                <View style={styles.photoRow}>
+                  <Pressable
+                    onPress={() => void takePhoto('camera')}
+                    disabled={uploading}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [
+                      styles.photoButton,
+                      styles.photoPrimary,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={[styles.photoText, styles.photoTextPrimary]}>📷 Take photo</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void takePhoto('gallery')}
+                    disabled={uploading}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [styles.photoButton, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.photoText}>🖼 From gallery</Text>
+                  </Pressable>
+                </View>
+                {photoError && <Text style={styles.errorText}>{photoError}</Text>}
+                <Text style={styles.pickLabel}>OR PICK ONE</Text>
+                <AvatarPicker selected={photo ? null : avatar} onChoose={choose} />
+                <Text style={styles.muted}>Everyone at your table sees your picture.</Text>
+              </View>
+            )}
             <NameEditor name={name} onSaved={setName} />
             <AccountBadge account={account} />
           </View>
@@ -291,7 +368,7 @@ function SaveAccount({ onDone }: { onDone: () => void }) {
         const result = await linkGoogle();
         if (result === 'alreadyUsed') {
           setMessage(
-            'That Google account already has Ochno progress. Use Settings to switch to it.',
+            'That Google account already has Games Club progress. Use Settings to switch to it.',
           );
         } else if (result !== 'cancelled') onDone();
       } catch (e) {
@@ -399,7 +476,7 @@ function SaveAccount({ onDone }: { onDone: () => void }) {
           <Text style={styles.saveText}>
             {step.mode === 'link'
               ? `We sent an email to ${step.email}. Tap the link in it (on any device), then come back: this saves by itself. If the email shows a code instead, enter it here.`
-              : `We sent an email to ${step.email}. Open it on this phone and tap the link: Ochno opens and signs you in. If it shows a code instead, enter it here.`}
+              : `We sent an email to ${step.email}. Open it on this phone and tap the link: Games Club opens and signs you in. If it shows a code instead, enter it here.`}
           </Text>
           <TextInput
             value={code}
@@ -507,6 +584,38 @@ function MatchRow({ match, you }: { match: HistoryEntry; you: string }) {
 }
 
 const styles = StyleSheet.create({
+  uploading: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickerBox: { alignSelf: 'stretch', gap: space.sm, alignItems: 'center' },
+  photoRow: { flexDirection: 'row', gap: space.sm, alignSelf: 'stretch' },
+  photoButton: {
+    flex: 1,
+    height: 48,
+    borderRadius: radius.md,
+    backgroundColor: color.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoPrimary: { backgroundColor: color.volt },
+  photoText: { color: color.text, fontFamily: font.uiBold, fontSize: 15 },
+  photoTextPrimary: { color: color.ink },
+  pickLabel: {
+    alignSelf: 'flex-start',
+    color: color.textMuted,
+    fontFamily: font.uiBold,
+    fontSize: 11,
+    letterSpacing: 1.5,
+    marginTop: space.xs,
+  },
   screen: { flex: 1, backgroundColor: color.ink },
   flex: { flex: 1 },
   content: {

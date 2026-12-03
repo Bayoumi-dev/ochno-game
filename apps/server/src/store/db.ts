@@ -22,6 +22,9 @@ const SUPABASE_STAND_IN = `
   create schema if not exists auth;
   create table if not exists auth.users (id uuid primary key, created_at timestamptz default now());
   create or replace function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
+  -- Supabase Storage keeps its buckets here; the photos themselves live in Supabase only.
+  create schema if not exists storage;
+  create table if not exists storage.buckets (id text primary key, name text not null, public boolean default false);
   do $$ begin
     if not exists (select from pg_roles where rolname = 'anon') then create role anon; end if;
     if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated; end if;

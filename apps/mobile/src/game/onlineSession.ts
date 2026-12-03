@@ -1,15 +1,22 @@
 import { ColyseusSDK, type Room } from '@colyseus/sdk';
 import {
+  CHAT_MAX_LENGTH,
   EMOTE_COOLDOWN_MS,
+  GAME_ROOMS,
   JOIN_BLOCKED,
   PROTOCOL_VERSION,
-  QUICK_ROOM_NAME,
-  ROOM_NAME,
   ServerMessageType,
+  type ChatHistoryMessage,
+  type ChatMessage,
   type Emote,
   type EmoteMessage,
+  type FightStateMessage,
+  type Visibility,
   type ErrorMessage,
+  type GameId,
   type LobbyState,
+  type LudoStartMessage,
+  type LudoStateMessage,
   type StartMessage,
   type StateMessage,
   type WelcomeMessage,
@@ -24,6 +31,8 @@ import { getServerUrl } from '@/net/serverUrl';
 
 import { useAccount } from './account';
 import type { GameClient, GameListener, Move } from './client';
+import { OnlineFight, type FightClient } from './fightClient';
+import type { LudoClient, LudoListener, LudoMove } from './ludoClient';
 
 export type SessionSnapshot = {
   code: string;
@@ -39,7 +48,18 @@ export type SessionSnapshot = {
   closed: boolean;
   /** Reactions on screen right now, by player; `n` tells repeats apart. */
   emotes: Record<string, { emote: Emote; n: number }>;
+  /** The table's chat, oldest first (the last CHAT_KEEP lines). */
+  chat: ChatMessage[];
+  /** Chat lines that arrived since the chat was last open. */
+  unread: number;
+  /** Chat lines on screen over a player right now, by player. */
+  bubbles: Record<string, { text: string; n: number }>;
 };
+
+/** Chat lines the app keeps for a table. */
+const CHAT_KEEP = 60;
+/** How long a chat line stays over the sender's picture. */
+const BUBBLE_SHOW_MS = 3500;
 
 /**
  * One connection to an online table. Buffers what the server sends, so the lobby and
@@ -55,10 +75,18 @@ export class OnlineSession {
     reconnecting: false,
     closed: false,
     emotes: {},
+    chat: [],
+    unread: 0,
+    bubbles: {},
   };
+  private chatOpen = false;
   private emoteCount = 0;
   private lastEmoteAt = 0;
   private lastState: StateMessage | null = null;
+  private lastLudo: LudoStateMessage | null = null;
+  private ludoListener: LudoListener | null = null;
+  private lastFight: FightStateMessage | null = null;
+  private fight: OnlineFight | null = null;
   private lastStateAt = 0;
   private watchers = new Set<(s: SessionSnapshot) => void>();
   private gameListener: GameListener | null = null;
@@ -75,14 +103,31 @@ export class OnlineSession {
         fillDeadline: m.fillInMs === null ? null : Date.now() + m.fillInMs,
       }),
     );
-    room.onMessage(ServerMessageType.state, (m: StateMessage) => {
-      this.lastState = m;
-      this.lastStateAt = Date.now();
-      this.gameListener?.onUpdate(m);
-    });
+    room.onMessage(
+      ServerMessageType.state,
+      (m: StateMessage | LudoStateMessage | FightStateMessage) => {
+        this.lastStateAt = Date.now();
+        // Fights are packed, Ludo views have tokens; Ochno views have a hand.
+        if ('fight' in m) {
+          this.lastFight = m;
+          this.fight?.receive(m);
+        } else if ('tokens' in m.view) {
+          this.lastLudo = m as LudoStateMessage;
+          this.ludoListener?.onUpdate(this.lastLudo);
+        } else {
+          this.lastState = m as StateMessage;
+          this.gameListener?.onUpdate(this.lastState);
+        }
+      },
+    );
     room.onMessage(ServerMessageType.emote, (m: EmoteMessage) => this.showEmote(m));
+    room.onMessage(ServerMessageType.chat, (m: ChatMessage) => this.receiveChat(m));
+    room.onMessage(ServerMessageType.chatHistory, (m: ChatHistoryMessage) =>
+      this.update({ chat: m.messages.slice(-CHAT_KEEP) }),
+    );
     room.onMessage(ServerMessageType.error, (m: ErrorMessage) => {
       if (this.gameListener) this.gameListener.onError(m);
+      else if (this.ludoListener) this.ludoListener.onError(m);
       else this.update({ error: m.message });
     });
     room.onDrop((code: number, reason?: string) => {
@@ -106,10 +151,24 @@ export class OnlineSession {
     });
   }
 
-  /** Creates a new private table; you become its host. */
-  static async create(displayName: string, players: number): Promise<OnlineSession> {
+  /**
+   * Creates a new table of `game`; you become its host. Public tables are listed in the
+   * room list for anyone to join; private ones are joined by code or invite.
+   */
+  static async create(
+    game: GameId,
+    displayName: string,
+    players: number,
+    table: {
+      visibility?: Visibility;
+      roomName?: string;
+      goal?: 2 | 4;
+      fighter?: 'dudu' | 'bubu';
+    } = {},
+  ): Promise<OnlineSession> {
     const sdk = await connectSdk();
-    return new OnlineSession(await sdk.create(ROOM_NAME, await joinOptions(displayName, players)));
+    const options = { ...(await joinOptions(displayName, players)), ...table };
+    return new OnlineSession(await sdk.create(GAME_ROOMS[game].private, options));
   }
 
   /** Joins a table by its 6-character code. */
@@ -119,16 +178,30 @@ export class OnlineSession {
   }
 
   /** Quick match: a public table that starts on its own, with bots in the empty seats. */
-  static async quick(displayName: string, players: number): Promise<OnlineSession> {
+  static async quick(
+    game: GameId,
+    displayName: string,
+    players: number,
+    /** Ludo: quick match only pairs people who chose the same goal. */
+    goal?: 2 | 4,
+    /** Dudu Bubu fight: the character you'd like to play. */
+    fighter?: 'dudu' | 'bubu',
+  ): Promise<OnlineSession> {
+    const room = GAME_ROOMS[game].quick;
     const sdk = await connectSdk();
     // The server only matches tables of this size (it filters on maxClients).
-    const options = { ...(await joinOptions(displayName, players)), maxClients: players };
+    const options = {
+      ...(await joinOptions(displayName, players)),
+      maxClients: players,
+      ...(game === 'ludo' ? { goal: goal ?? 4 } : {}),
+      ...(game === 'fight' && fighter ? { fighter } : {}),
+    };
     try {
-      return new OnlineSession(await sdk.joinOrCreate(QUICK_ROOM_NAME, options));
+      return new OnlineSession(await sdk.joinOrCreate(room, options));
     } catch (error) {
       // The open table has someone you blocked (or who blocked you): start a fresh one.
       if ((error as { code?: number }).code !== JOIN_BLOCKED) throw error;
-      return new OnlineSession(await sdk.create(QUICK_ROOM_NAME, options));
+      return new OnlineSession(await sdk.create(room, options));
     }
   }
 
@@ -155,8 +228,13 @@ export class OnlineSession {
     return () => this.watchers.delete(fn);
   }
 
+  /** The game this table plays (known once the first lobby message arrives). */
+  get game(): GameId | null {
+    return this.snapshot.lobby?.game ?? null;
+  }
+
   /** Host only: deal the first round. */
-  start(options: StartMessage) {
+  start(options: StartMessage | LudoStartMessage) {
     this.update({ error: null });
     this.room.send('start', options);
   }
@@ -189,6 +267,37 @@ export class OnlineSession {
     }, EMOTE_SHOW_MS);
   }
 
+  /** Sends a chat line to the table. Returns false if it's empty. */
+  sendChat(text: string): boolean {
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX_LENGTH);
+    if (!clean) return false;
+    this.room.send('chat', { text: clean });
+    return true;
+  }
+
+  /** The chat is open (nothing is unread) or closed (new lines count as unread). */
+  setChatOpen(open: boolean) {
+    this.chatOpen = open;
+    if (open && this.snapshot.unread) this.update({ unread: 0 });
+  }
+
+  private receiveChat(m: ChatMessage) {
+    const mine = m.playerId === this.snapshot.playerId;
+    if (!mine && useAccount.getState().blockedIds.has(m.playerId)) return;
+    const n = ++this.emoteCount;
+    if (!mine) playSound('emote');
+    this.update({
+      chat: [...this.snapshot.chat, m].slice(-CHAT_KEEP),
+      unread: this.chatOpen || mine ? 0 : this.snapshot.unread + 1,
+      bubbles: { ...this.snapshot.bubbles, [m.playerId]: { text: m.text, n } },
+    });
+    setTimeout(() => {
+      if (this.snapshot.bubbles[m.playerId]?.n !== n) return;
+      const { [m.playerId]: _gone, ...rest } = this.snapshot.bubbles;
+      this.update({ bubbles: rest });
+    }, BUBBLE_SHOW_MS);
+  }
+
   /** Take your seat back from the bot that played while you were away. */
   resume() {
     this.room.send('resume', {});
@@ -197,6 +306,8 @@ export class OnlineSession {
   leave() {
     this.leaving = true;
     this.gameListener = null;
+    this.ludoListener = null;
+    this.fight = null;
     void clearActiveTable();
     void this.room.leave(true).catch(() => undefined);
   }
@@ -223,6 +334,39 @@ export class OnlineSession {
         }
       },
       send: (move) => this.sendMove(move),
+      dispose: () => this.leave(),
+    };
+  }
+
+  /** The fight screen's view of this table. Disposing it leaves the table. */
+  fightClient(): FightClient {
+    const fight = new OnlineFight(
+      this.snapshot.playerId ?? '',
+      (message) => this.room.send('input', message),
+      () => this.leave(),
+    );
+    this.fight = fight;
+    if (this.lastFight) fight.receive({ ...this.lastFight, events: [] });
+    return fight;
+  }
+
+  /** The Ludo screen's view of this table. Disposing it leaves the table. */
+  ludoClient(): LudoClient {
+    return {
+      start: (listener) => {
+        this.ludoListener = listener;
+        const last = this.lastLudo;
+        if (last) {
+          const elapsed = Date.now() - this.lastStateAt;
+          const clock = last.clock && { ...last.clock, msLeft: last.clock.msLeft - elapsed };
+          listener.onUpdate({ ...last, events: [], clock });
+        }
+      },
+      send: (move: LudoMove) => {
+        const stateVersion = this.lastLudo?.view.version ?? 0;
+        if (move.type === 'roll') this.room.send('roll', { stateVersion });
+        else this.room.send('move', { stateVersion, token: move.token });
+      },
       dispose: () => this.leave(),
     };
   }

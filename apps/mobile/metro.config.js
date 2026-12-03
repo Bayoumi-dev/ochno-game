@@ -5,6 +5,9 @@ const { getSentryExpoConfig } = require('@sentry/react-native/metro');
 
 const config = getSentryExpoConfig(__dirname);
 
+// The music loops are Ogg: unlike MP3 they repeat without a gap.
+config.resolver.assetExts.push('ogg');
+
 // The Colyseus client imports Node's `ws` package as a fallback. React Native has a
 // built-in WebSocket, so point `ws` at it instead of bundling Node's networking code.
 const wsShim = path.resolve(__dirname, 'src/net/ws-shim.js');

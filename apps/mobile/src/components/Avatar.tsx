@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 
@@ -33,11 +34,15 @@ function paletteFor(id: string) {
   return PALETTE[Math.abs(h) % PALETTE.length]!;
 }
 
-/** The player's profile picture, or their initials when they have none (older apps). */
+/**
+ * The player's picture: their own photo when they uploaded one, else the drawn picture they
+ * picked, else their initials (older apps).
+ */
 export function Avatar({
   id,
   name,
   avatar,
+  photoUrl,
   size = 40,
   dot,
   style,
@@ -46,6 +51,8 @@ export function Avatar({
   name: string;
   /** Index into AVATARS. */
   avatar?: number | null;
+  /** Their own photo; wins over `avatar`. */
+  photoUrl?: string | null;
   size?: number;
   /** A status dot in the corner. */
   dot?: string;
@@ -66,6 +73,20 @@ export function Avatar({
       ]}
     />
   );
+  if (photoUrl) {
+    return (
+      <View style={[{ width: size, height: size }, style]} accessible={false}>
+        <Image
+          source={{ uri: photoUrl }}
+          style={{ width: size, height: size, borderRadius: size / 2 }}
+          contentFit="cover"
+          transition={150}
+          cachePolicy="memory-disk"
+        />
+        {statusDot}
+      </View>
+    );
+  }
   if (picture) {
     return (
       <View style={[{ width: size, height: size }, style]} accessible={false}>

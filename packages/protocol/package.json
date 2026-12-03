@@ -16,6 +16,8 @@
   },
   "dependencies": {
     "@ochno/engine": "workspace:*",
+    "@ochno/fight": "workspace:*",
+    "@ochno/ludo": "workspace:*",
     "zod": "^4.6.7"
   }
 }
