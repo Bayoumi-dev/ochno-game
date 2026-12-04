@@ -11,7 +11,6 @@ import {
 } from '@ochno/fight';
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
 
-import type { Cast } from '@/components/fight/sprites';
 import { FightScene } from '@/fight3d/scene';
 
 import type { FightClient } from './fightClient';
@@ -77,7 +76,6 @@ export class FightLoop {
 
   constructor(
     private readonly controls: FightControls,
-    private readonly cast: Cast,
     private readonly listener: Listener,
   ) {}
 
@@ -98,7 +96,7 @@ export class FightLoop {
     this.detach();
     try {
       this.gl = gl;
-      const scene = new FightScene(gl, gl.drawingBufferWidth, gl.drawingBufferHeight, this.cast);
+      const scene = new FightScene(gl, gl.drawingBufferWidth, gl.drawingBufferHeight);
       scene.onStep = (i, speed) => this.sounds.step(i, scene.me, speed);
       this.scene = scene;
     } catch (e) {

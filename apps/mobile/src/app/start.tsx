@@ -32,10 +32,9 @@ import {
   DOMINO_TABLE_KEY,
   dominoLabel,
   FIGHT_HELP_KEY,
-  fighterKey,
+  FIGHTER_KEY,
   GAME_INFO,
   gameScreen,
-  isFight,
   isGameId,
   LUDO_GOAL_KEY,
   playersKey,
@@ -84,7 +83,7 @@ export default function StartScreen() {
   const [goal, setGoal] = useState<2 | 4>(4);
   const ludo = game === 'ludo';
   /** Dudu Bubu fight: always two, and you pick your character. */
-  const fight = isFight(game);
+  const fight = game === 'fight';
   const [fighter, setFighter] = useState<FighterName>('dudu');
   const [helpOpen, setHelpOpen] = useState(false);
   const dominoes = game === 'dominoes';
@@ -108,7 +107,7 @@ export default function StartScreen() {
       const id = DominoTableId.safeParse(saved);
       if (id.success) setRules(dominoRulesOf(id.data));
     });
-    void AsyncStorage.getItem(fighterKey(game)).then((saved) => {
+    void AsyncStorage.getItem(FIGHTER_KEY).then((saved) => {
       if (saved === 'dudu' || saved === 'bubu') setFighter(saved);
     });
     void AsyncStorage.getItem(LUDO_GOAL_KEY).then((saved) => {
@@ -142,7 +141,7 @@ export default function StartScreen() {
 
   function chooseFighter(f: FighterName) {
     setFighter(f);
-    void AsyncStorage.setItem(fighterKey(game), f);
+    void AsyncStorage.setItem(FIGHTER_KEY, f);
   }
 
   function chooseGoal(g: 2 | 4) {
@@ -247,11 +246,7 @@ export default function StartScreen() {
           {fight && (
             <>
               <Text style={styles.label}>CHOOSE YOUR FIGHTER</Text>
-              <FighterPicker
-                cast={game === 'catfight' ? 'cats' : 'bears'}
-                value={fighter}
-                onChange={chooseFighter}
-              />
+              <FighterPicker value={fighter} onChange={chooseFighter} />
               <Pressable
                 onPress={() => setHelpOpen(true)}
                 accessibilityRole="button"

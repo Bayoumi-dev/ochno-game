@@ -15,7 +15,7 @@ import Animated, {
 import { font } from '@/design/tokens';
 import type { HudSide } from '@/game/fightLoop';
 
-import { FACES, type Cast } from './sprites';
+import { FACES } from './sprites';
 
 const INK = '#3A2019';
 /** The colour and sign of each fighter's blast. */
@@ -26,12 +26,10 @@ export const BLAST = {
 
 /** One side of the top bar: face, name, rounds won, health and meter. */
 export function FighterHud({
-  cast,
   side,
   name,
   right = false,
 }: {
-  cast: Cast;
   side: HudSide;
   name: string;
   right?: boolean;
@@ -57,11 +55,7 @@ export function FighterHud({
       accessibilityLabel={`${name}: ${Math.max(0, side.hp)} health, ${side.wins} rounds won`}
     >
       <View style={[styles.portrait, side.boost && styles.portraitBoost]}>
-        <Image
-          source={FACES[cast][side.fighter][side.face]}
-          style={styles.face}
-          contentFit="contain"
-        />
+        <Image source={FACES[side.fighter][side.face]} style={styles.face} contentFit="contain" />
       </View>
       <View style={styles.flex}>
         <View style={[styles.nameRow, right && styles.reverse]}>

@@ -12,7 +12,7 @@ import { PlayerSheet, type SheetPlayer } from '@/components/PlayerSheet';
 import { BackLink, Button, SectionLabel, ToggleRow } from '@/components/ui';
 import { CONTENT_MAX_WIDTH, color, font, radius, space } from '@/design/tokens';
 import { useMusic } from '@/feel/music';
-import { dominoLabel, gameName, gameScreen, isFight } from '@/game/games';
+import { dominoLabel, gameName, gameScreen } from '@/game/games';
 import { invitePlayer } from '@/game/invites';
 import { useOnline } from '@/game/online';
 import { usePresence } from '@/game/presence';
@@ -65,7 +65,7 @@ export default function Lobby() {
 
   // Everyone moves to the table when the host deals.
   const game = lobby?.game ?? 'ochno';
-  useMusic(isFight(game) ? 'fightMenu' : null);
+  useMusic(game === 'fight' ? 'fightMenu' : null);
   useEffect(() => {
     if (lobby?.status === 'playing')
       router.replace({ pathname: gameScreen(game), params: { mode: 'online' } });

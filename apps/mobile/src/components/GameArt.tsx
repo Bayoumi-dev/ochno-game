@@ -6,7 +6,6 @@ import { Card } from '@/components/card';
 import { TileFace } from '@/components/dominoes/TileFace';
 import { Board } from '@/components/ludo/Board';
 import { Dice } from '@/components/ludo/Dice';
-import { isFight } from '@/game/games';
 
 const FAN = [
   { card: { id: 'a', kind: 'number', suit: 'ember', value: 7 }, rotate: '-12deg', x: 0, y: 8 },
@@ -14,20 +13,16 @@ const FAN = [
   { card: { id: 'c', kind: 'number', suit: 'moss', value: 8 }, rotate: '12deg', x: 2, y: 8 },
 ] as const;
 
-/** Each fight's picture, its fighters playing, and its shape. */
-const FIGHT_ART = {
-  fight: { source: require('../../assets/fight/pose_play.png') as number, ratio: 270 / 448 },
-  catfight: { source: require('../../assets/fight/cats_play.png') as number, ratio: 446 / 774 },
-};
+/** Dudu and Bubu playing: the fight game's picture (448 × 270). */
+const FIGHT_ART = require('../../assets/fight/pose_play.png') as number;
 
-/** A small picture of each game: cards, domino tiles, a board and a dice, or the fighters. */
+/** A small picture of each game: cards, domino tiles, a board and a dice, or Dudu and Bubu. */
 export function GameArt({ game, size }: { game: GameId; size: number }) {
-  if (isFight(game)) {
-    const art = FIGHT_ART[game];
+  if (game === 'fight') {
     return (
       <Image
-        source={art.source}
-        style={{ width: size, height: size * art.ratio }}
+        source={FIGHT_ART}
+        style={{ width: size, height: size * (270 / 448) }}
         contentFit="contain"
         accessible={false}
       />

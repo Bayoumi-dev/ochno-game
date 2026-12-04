@@ -27,7 +27,6 @@ import {
 import { EMOTE_SHOW_MS } from '@/feel/emotes';
 import { useSettings } from '@/feel/settings';
 import { playSound } from '@/feel/sound';
-import { isFight } from '@/game/games';
 import { clearActiveTable, saveActiveTable, type ActiveTable } from '@/net/activeTable';
 import { getAuthToken, loadAvatar } from '@/net/identity';
 import { getServerUrl } from '@/net/serverUrl';
@@ -209,7 +208,7 @@ export class OnlineSession {
       maxClients: players,
       ...(game === 'ludo' ? { goal: goal ?? 4 } : {}),
       ...(game === 'dominoes' ? { dominoTable: dominoTable ?? 'draw-0' } : {}),
-      ...(isFight(game) && fighter ? { fighter } : {}),
+      ...(game === 'fight' && fighter ? { fighter } : {}),
     };
     try {
       return new OnlineSession(await sdk.joinOrCreate(room, options));
